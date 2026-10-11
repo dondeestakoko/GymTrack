@@ -1,7 +1,9 @@
 import os
+import urllib.request
+import json
 from pathlib import Path
 from typing import Dict, Any, Optional
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Header
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
@@ -14,8 +16,8 @@ database.init_db()
 
 app = FastAPI(
     title="GymTrack API",
-    description="Application de musculation épurée : Routine, IA, Suivi & Graphique multi-plateformes",
-    version="2.1.0"
+    description="Application de musculation épurée : Routine, IA, Suivi & Graphique multi-plateformes avec authentification sécurisée",
+    version="2.2.0"
 )
 
 # CORS
@@ -27,7 +29,38 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# --- Security Helper ---
+
+def extract_token(authorization: Optional[str] = None, token_query: Optional[str] = None) -> Optional[str]:
+    if authorization and authorization.startswith("Bearer "):
+        return authorization.split("Bearer ")[1].strip()
+    if token_query:
+        return token_query.strip()
+    return None
+
+def enforce_access(email: Optional[str], token: Optional[str]):
+    if email and email.strip():
+        if not database.can_access_user_data(email, token):
+            raise HTTPException(
+                status_code=401,
+                detail="Accès non autorisé à ce compte. Veuillez vous connecter avec vos identifiants."
+            )
+
 # --- Pydantic Models ---
+
+class RegisterRequest(BaseModel):
+    email: str
+    password: str
+
+class LoginRequest(BaseModel):
+    email: str
+    password: str
+
+class GoogleAuthRequest(BaseModel):
+    credential: str
+
+class LogoutRequest(BaseModel):
+    token: str
 
 class ParseTextRequest(BaseModel):
     text: str
@@ -47,47 +80,144 @@ class UpdateWeightRequest(BaseModel):
     weight: float
     email: Optional[str] = None
 
-class SyncUserRoutineRequest(BaseModel):
-    email: str
-    routine: Dict[str, Any]
+# --- Routes Authentification ---
 
-# --- Routes API ---
+@app.post("/api/auth/register")
+def register(req: RegisterRequest):
+    if not req.email or "@" not in req.email:
+        raise HTTPException(status_code=400, detail="Adresse email invalide.")
+    if len(req.password.strip()) < 4:
+        raise HTTPException(status_code=400, detail="Le mot de passe doit contenir au moins 4 caractères.")
+
+    try:
+        user = database.create_user(req.email, req.password)
+        token = database.create_session(user["id"], user["email"])
+        return {"status": "success", "token": token, "email": user["email"]}
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+@app.post("/api/auth/login")
+def login(req: LoginRequest):
+    user = database.authenticate_user(req.email, req.password)
+    if not user:
+        raise HTTPException(status_code=401, detail="Adresse email ou mot de passe incorrect.")
+
+    token = database.create_session(user["id"], user["email"])
+    return {"status": "success", "token": token, "email": user["email"]}
+
+@app.post("/api/auth/google")
+def google_auth(req: GoogleAuthRequest):
+    if not req.credential:
+        raise HTTPException(status_code=400, detail="Token Google manquant.")
+
+    try:
+        # Vérification du token auprès de Google
+        url = f"https://oauth2.googleapis.com/tokeninfo?id_token={req.credential}"
+        req_obj = urllib.request.Request(url, headers={"User-Agent": "GymTrack-App"})
+        with urllib.request.urlopen(req_obj, timeout=5) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+
+        email = data.get("email")
+        google_id = data.get("sub")
+
+        if not email:
+            raise HTTPException(status_code=400, detail="Token Google invalide ou sans email.")
+
+        user = database.get_or_create_google_user(email, google_id)
+        token = database.create_session(user["id"], user["email"])
+        return {"status": "success", "token": token, "email": user["email"]}
+    except Exception as e:
+        raise HTTPException(status_code=401, detail=f"Échec de l'authentification Google : {str(e)}")
+
+@app.post("/api/auth/logout")
+def logout(req: LogoutRequest):
+    if req.token:
+        database.delete_session(req.token)
+    return {"status": "success"}
+
+# --- Routes Routine & Suivi ---
 
 @app.get("/api/health")
 def health():
     return {"status": "ok", "app": "GymTrack"}
 
 @app.get("/api/routine")
-def get_user_routine(email: Optional[str] = None):
+def get_user_routine(
+    email: Optional[str] = None,
+    authorization: Optional[str] = Header(None),
+    token: Optional[str] = None
+):
+    auth_token = extract_token(authorization, token)
+    enforce_access(email, auth_token)
     return database.get_routine(email)
 
 @app.post("/api/routine")
-def save_user_routine(routine_data: Dict[str, Any], email: Optional[str] = None):
+def save_user_routine(
+    routine_data: Dict[str, Any],
+    email: Optional[str] = None,
+    authorization: Optional[str] = Header(None),
+    token: Optional[str] = None
+):
+    auth_token = extract_token(authorization, token)
+    enforce_access(email, auth_token)
     return database.save_routine(routine_data, email)
 
 @app.post("/api/routine/exercise")
-def add_routine_exercise(req: AddExerciseRequest):
+def add_routine_exercise(
+    req: AddExerciseRequest,
+    authorization: Optional[str] = Header(None),
+    token: Optional[str] = None
+):
+    auth_token = extract_token(authorization, token)
+    enforce_access(req.email, auth_token)
     if not req.name.strip():
         raise HTTPException(status_code=400, detail="Le nom de l'exercice est obligatoire.")
     return database.add_exercise(req.day, req.name, req.sets or 3, req.reps or "10", req.weight or 0.0, req.email)
 
 @app.put("/api/routine/weight")
-def update_weight(req: UpdateWeightRequest):
+def update_weight(
+    req: UpdateWeightRequest,
+    authorization: Optional[str] = Header(None),
+    token: Optional[str] = None
+):
+    auth_token = extract_token(authorization, token)
+    enforce_access(req.email, auth_token)
     res = database.update_exercise_weight(req.day, req.exercise_id, req.weight, req.email)
     if "error" in res:
         raise HTTPException(status_code=404, detail=res["error"])
     return res
 
 @app.delete("/api/routine/exercise/{day}/{exercise_id}")
-def delete_routine_exercise(day: str, exercise_id: str, email: Optional[str] = None):
+def delete_routine_exercise(
+    day: str,
+    exercise_id: str,
+    email: Optional[str] = None,
+    authorization: Optional[str] = Header(None),
+    token: Optional[str] = None
+):
+    auth_token = extract_token(authorization, token)
+    enforce_access(email, auth_token)
     return database.delete_exercise(day, exercise_id, email)
 
 @app.get("/api/progress")
-def get_progress(email: Optional[str] = None):
+def get_progress(
+    email: Optional[str] = None,
+    authorization: Optional[str] = Header(None),
+    token: Optional[str] = None
+):
+    auth_token = extract_token(authorization, token)
+    enforce_access(email, auth_token)
     return database.get_progress_stats(email)
 
 @app.get("/api/progress/history")
-def get_exercise_history(exercise: str = Query(...), email: Optional[str] = None):
+def get_exercise_history(
+    exercise: str = Query(...),
+    email: Optional[str] = None,
+    authorization: Optional[str] = Header(None),
+    token: Optional[str] = None
+):
+    auth_token = extract_token(authorization, token)
+    enforce_access(email, auth_token)
     if not exercise.strip():
         raise HTTPException(status_code=400, detail="Le nom de l'exercice est requis.")
     return database.get_exercise_history(exercise, email)
@@ -95,13 +225,18 @@ def get_exercise_history(exercise: str = Query(...), email: Optional[str] = None
 # --- Parseur IA (Groq ou Local) ---
 
 @app.post("/api/ai/parse")
-def parse_and_apply_text(req: ParseTextRequest):
+def parse_and_apply_text(
+    req: ParseTextRequest,
+    authorization: Optional[str] = Header(None),
+    token: Optional[str] = None
+):
+    auth_token = extract_token(authorization, token)
+    enforce_access(req.email, auth_token)
     if not req.text.strip():
         raise HTTPException(status_code=400, detail="Veuillez renseigner un texte.")
     
     parsed = groq_service.parse_workout_program(req.text)
     
-    # Convertir le format parsed en structure routine hebdomadaire
     routine = database.get_routine(req.email)
     days_map = {
         "lundi": "Lundi", "mardi": "Mardi", "mercredi": "Mercredi",

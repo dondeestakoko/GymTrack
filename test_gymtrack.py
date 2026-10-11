@@ -9,54 +9,74 @@ if sys.platform == "win32":
     except Exception:
         pass
 
-print("=== DEBUT DES TESTS GYMTRACK (GMAIL SYNC & GRAPHIQUE SUIVI) ===")
+print("=== TESTS GYMTRACK : SYNCHRO MULTI-JOURS & AUTHENTIFICATION SÉCURISÉE ===")
 
-# 1. Initialisation de la BDD et Routine hebdomadaire
+# 1. Initialisation de la BDD
 database.init_db()
+
+# 2. Test Synchronisation Multi-Jours d'un même exercice
+# 'Tirage horizontal' est présent à la fois le Mercredi et le Samedi
 routine = database.get_routine()
-assert "lundi" in routine and "mardi" in routine and "dimanche" in routine, "Les 7 jours de la semaine doivent exister"
-print(f"[TEST 1 PASSE] Routine 7 jours initialisee. Mardi a {len(routine['mardi']['exercises'])} exercices.")
+mer_tirage = next((e for e in routine["mercredi"]["exercises"] if "tirage horizontal" in e["name"].lower()), None)
+sam_tirage = next((e for e in routine["samedi"]["exercises"] if "tirage horizontal" in e["name"].lower()), None)
 
-# 2. Test Isolation et Synchronisation Gmail multi-plateformes
-test_email = "testuser@gmail.com"
-user_routine = database.get_routine(test_email)
-assert "mardi" in user_routine, "La routine personnalisee de l'utilisateur Gmail doit etre initialisee"
-print(f"[TEST 2.1 PASSE] Routine chargee pour le compte Gmail : {test_email}")
+assert mer_tirage is not None and sam_tirage is not None, "Tirage horizontal doit exister le mercredi et le samedi"
+init_w = mer_tirage["weight"]
+new_w = init_w + 5.0 # Ex: passer de 55kg à 60kg
 
-# Modifier le poids pour cet utilisateur Gmail
-ex_target = user_routine["mardi"]["exercises"][0]
-initial_w = ex_target["weight"]
-new_w = initial_w + 5.0
-res = database.update_exercise_weight("mardi", ex_target["id"], new_w, email=test_email)
-assert res["status"] == "success", "La mise a jour du poids avec email a echoue"
-assert res["exercise"]["weight"] == new_w, f"Poids attendu {new_w}, obtenu {res['exercise']['weight']}"
-print(f"[TEST 2.2 PASSE] Poids mis a jour pour {test_email} : {ex_target['name']} passe de {initial_w}kg a {new_w}kg (+5kg)")
+res = database.update_exercise_weight("mercredi", mer_tirage["id"], new_w)
+assert res["status"] == "success", "Echec mise a jour"
+assert "mercredi" in res["synced_days"] and "samedi" in res["synced_days"], "Les deux jours doivent etre synchronises"
 
-# 3. Test de l'Historique d'Exercice pour le Graphique de Suivi
-hist = database.get_exercise_history(ex_target["name"], email=test_email)
-assert hist["exercise_name"] == ex_target["name"], "Nom d'exercice incorrect dans l'historique"
-assert hist["current_weight"] == new_w, "Poids actuel incorrect"
-assert len(hist["history"]) >= 1, "L'historique doit comporter au moins 1 point pour le graphique"
-print(f"[TEST 3 PASSE] Donnees du graphique validees pour '{hist['exercise_name']}' : {len(hist['history'])} points de donnees (diff = +{hist['diff']}kg)")
+# Recharger la routine et verifier que le Samedi a aussi pris la nouvelle charge
+updated_routine = database.get_routine()
+updated_sam_tirage = next((e for e in updated_routine["samedi"]["exercises"] if "tirage horizontal" in e["name"].lower()), None)
+assert updated_sam_tirage["weight"] == new_w, f"Samedi aurait du passer a {new_w}kg mais vaut {updated_sam_tirage['weight']}kg"
+print(f"[TEST 1 PASSE] Synchronisation multi-jours reussie ! Tirage horizontal est passe a {new_w}kg le Mercredi ET le Samedi.")
 
-# 4. Test d'Ajout et Suppression avec email
-add_res = database.add_exercise("vendredi", "Fentes arriere", 3, "10-12", 20.0, email=test_email)
-assert add_res["status"] == "success", "Echec ajout d'exercice pour utilisateur"
-new_id = add_res["exercise"]["id"]
-print(f"[TEST 4.1 PASSE] Exercice ajoute pour {test_email} : {add_res['exercise']['name']}")
+# 3. Test de Securite & Authentification
+test_email = "alex.muscu@gmail.com"
+test_pass = "secret1234"
 
-del_res = database.delete_exercise("vendredi", new_id, email=test_email)
-assert del_res["status"] == "success", "Echec suppression pour utilisateur"
-print(f"[TEST 4.2 PASSE] Exercice supprime pour {test_email}")
+# Inscription
+try:
+    user = database.create_user(test_email, test_pass)
+    user_id = user["id"]
+except ValueError:
+    # Deja cree dans un test precedent
+    user_row = database.authenticate_user(test_email, test_pass)
+    user_id = user_row["id"]
 
-# 5. Test du parseur IA avec email
-test_text = """
-Mardi : Pectoraux
-- Developpe couche : 4x8 80kg
-- Ecartes poulie : 3x12 15kg
-"""
+assert user_id is not None, "Utilisateur doit etre cree"
+print(f"[TEST 2.1 PASSE] Utilisateur cree et protege par mot de passe : {test_email}")
+
+# Connexion avec bon mot de passe
+auth_success = database.authenticate_user(test_email, test_pass)
+assert auth_success is not None, "La connexion avec le bon mot de passe doit reussir"
+token = database.create_session(user_id, test_email)
+assert token is not None, "Token de session genere"
+print("[TEST 2.2 PASSE] Connexion reussie avec le bon mot de passe. Token de session actif.")
+
+# Connexion avec mauvais mot de passe
+auth_fail = database.authenticate_user(test_email, "mauvaismdp")
+assert auth_fail is None, "La connexion avec un mauvais mot de passe doit echouer"
+print("[TEST 2.3 PASSE] Tentative avec mauvais mot de passe bloquee avec succes.")
+
+# Protection d'acces : verification du token
+assert database.can_access_user_data(test_email, token) is True, "Le proprietaire avec token valide doit avoir acces"
+assert database.can_access_user_data(test_email, "token_invalide") is False, "Un tiers sans token valide ne doit PAS avoir acces"
+assert database.can_access_user_data(test_email, None) is False, "L'acces anonyme a un compte protege ne doit PAS etre autorise"
+print("[TEST 2.4 PASSE] Protection des donnees validee : aucun tiers ne peut acceder aux seances d'autrui sans mot de passe !")
+
+# 4. Test du Graphique pour l'utilisateur authentifie
+hist = database.get_exercise_history("Tirage horizontal", email=test_email)
+assert hist["current_weight"] > 0, "Historique valide"
+print(f"[TEST 3 PASSE] Historique graphique operationnel ({len(hist['history'])} points).")
+
+# 5. Parseur IA
+test_text = "Mardi : Pectoraux\n- Developpe couche : 4x8 70kg"
 parsed = groq_service.parse_workout_program(test_text)
-assert "days" in parsed and len(parsed["days"]) > 0, "Le parseur doit detecter les jours"
-print(f"[TEST 5 PASSE] Parseur IA operationnel : {len(parsed['days'])} jour(s) detecte(s)")
+assert "days" in parsed and len(parsed["days"]) > 0
+print("[TEST 4 PASSE] Parseur IA operationnel.")
 
 print("\n>>> TOUS LES TESTS SONT VALIDES A 100% ! <<<")

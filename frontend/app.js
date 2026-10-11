@@ -2,8 +2,8 @@
  * GymTrack - Core Application Logic
  * 1. Séance du jour selon la routine hebdomadaire (Lundi à Dimanche)
  * 2. Ajout d'exercices manuellement ou par texte (IA Groq)
- * 3. Suivi et ajustement des charges (boutons +/- avec maintien prolongé)
- * 4. Connexion Gmail pour synchronisation multi-appareils (cross-platform)
+ * 3. Suivi et ajustement des charges (boutons +/- avec maintien prolongé et synchronisation multi-jours)
+ * 4. Authentification sécurisée Gmail (mot de passe / token pour protéger ses séances)
  * 5. Onglet dédié "Suivi & Graphique" avec sélection d'exercice et courbe d'évolution
  */
 
@@ -28,6 +28,7 @@ function getTodayKey() {
 
 const state = {
   userEmail: localStorage.getItem('gymtrack_user_email') || '',
+  authToken: localStorage.getItem('gymtrack_auth_token') || '',
   activeTab: 'routine',
   todayKey: getTodayKey(),
   selectedDay: getTodayKey(),
@@ -108,18 +109,38 @@ function renderDateHeader() {
 }
 
 // ==========================================
-// 4. API & CHARGEMENT DES DONNÉES
+// 4. API & AUTH HEADERS
 // ==========================================
 
+function getAuthHeaders() {
+  const headers = { 'Content-Type': 'application/json' };
+  if (state.authToken) {
+    headers['Authorization'] = `Bearer ${state.authToken}`;
+  }
+  return headers;
+}
+
 function getApiUrl(base) {
-  if (!state.userEmail) return base;
-  const sep = base.includes('?') ? '&' : '?';
-  return `${base}${sep}email=${encodeURIComponent(state.userEmail)}`;
+  let url = base;
+  const params = [];
+  if (state.userEmail) {
+    params.push(`email=${encodeURIComponent(state.userEmail)}`);
+  }
+  if (state.authToken) {
+    params.push(`token=${encodeURIComponent(state.authToken)}`);
+  }
+  if (params.length > 0) {
+    const sep = url.includes('?') ? '&' : '?';
+    url += `${sep}${params.join('&')}`;
+  }
+  return url;
 }
 
 async function fetchRoutine() {
   try {
-    const res = await fetch(getApiUrl('/api/routine'));
+    const res = await fetch(getApiUrl('/api/routine'), {
+      headers: getAuthHeaders()
+    });
     if (res.ok) {
       state.routine = await res.json();
       const cacheKey = state.userEmail ? `gymtrack_routine_${state.userEmail}` : 'gymtrack_routine';
@@ -128,6 +149,9 @@ async function fetchRoutine() {
       if (state.activeTab === 'suivi') {
         populateChartExerciseDropdown();
       }
+    } else if (res.status === 401) {
+      // Session expirée ou non autorisée
+      console.warn("Session expirée ou mot de passe requis.");
     }
   } catch (err) {
     console.warn("Mode hors-ligne ou erreur API routine:", err);
@@ -136,7 +160,9 @@ async function fetchRoutine() {
 
 async function fetchProgress() {
   try {
-    const res = await fetch(getApiUrl('/api/progress'));
+    const res = await fetch(getApiUrl('/api/progress'), {
+      headers: getAuthHeaders()
+    });
     if (res.ok) {
       state.progressStats = await res.json();
       renderProgressStats();
@@ -190,7 +216,7 @@ function switchMainTab(tab) {
 }
 
 // ==========================================
-// 6. CONNEXION GMAIL & MULTI-PLATEFORMES
+// 6. AUTHENTIFICATION SÉCURISÉE (GMAIL & MOT DE PASSE)
 // ==========================================
 
 function updateAuthUI() {
@@ -201,7 +227,7 @@ function updateAuthUI() {
   const connectedEmail = document.getElementById('auth-connected-email');
   const connectedAvatar = document.getElementById('auth-connected-avatar');
 
-  if (state.userEmail) {
+  if (state.userEmail && state.authToken) {
     if (headerLabel) headerLabel.textContent = state.userEmail.split('@')[0];
     if (headerBtn) {
       headerBtn.className = "px-2.5 py-1.5 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 text-xs font-bold transition flex items-center gap-1.5 shadow-sm";
@@ -220,33 +246,120 @@ function updateAuthUI() {
   }
 }
 
-async function loginWithGmailAddress() {
-  const input = document.getElementById('input-gmail-address');
-  const val = input ? input.value.trim().toLowerCase() : '';
+async function loginUser() {
+  const emailInput = document.getElementById('input-auth-email');
+  const pwInput = document.getElementById('input-auth-password');
+  const email = emailInput ? emailInput.value.trim().toLowerCase() : '';
+  const password = pwInput ? pwInput.value.trim() : '';
 
-  if (!val || !val.includes('@')) {
-    alert("Veuillez saisir une adresse Gmail valide.");
+  if (!email || !email.includes('@')) {
+    alert("Veuillez entrer une adresse email valide.");
+    return;
+  }
+  if (!password) {
+    alert("Veuillez saisir votre mot de passe ou code secret.");
     return;
   }
 
-  state.userEmail = val;
-  localStorage.setItem('gymtrack_user_email', val);
-  updateAuthUI();
-  closeModal('modal-auth');
+  try {
+    const res = await fetch('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password })
+    });
 
-  // Synchroniser et recharger immédiatement la routine de cet utilisateur
-  await fetchRoutine();
-  await fetchProgress();
-  playTick(650);
+    if (res.ok) {
+      const data = await res.json();
+      state.userEmail = data.email;
+      state.authToken = data.token;
+      localStorage.setItem('gymtrack_user_email', data.email);
+      localStorage.setItem('gymtrack_auth_token', data.token);
+
+      updateAuthUI();
+      closeModal('modal-auth');
+
+      await fetchRoutine();
+      await fetchProgress();
+      playTick(700);
+    } else {
+      const err = await res.json();
+      alert(err.detail || "Identifiants incorrects.");
+    }
+  } catch (err) {
+    alert("Erreur de communication avec le serveur.");
+  }
 }
 
-async function logoutGmail() {
+async function registerUser() {
+  const emailInput = document.getElementById('input-auth-email');
+  const pwInput = document.getElementById('input-auth-password');
+  const email = emailInput ? emailInput.value.trim().toLowerCase() : '';
+  const password = pwInput ? pwInput.value.trim() : '';
+
+  if (!email || !email.includes('@')) {
+    alert("Veuillez entrer une adresse email valide.");
+    return;
+  }
+  if (password.length < 4) {
+    alert("Votre mot de passe doit comporter au moins 4 caractères.");
+    return;
+  }
+
+  try {
+    const res = await fetch('/api/auth/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password })
+    });
+
+    if (res.ok) {
+      const data = await res.json();
+      state.userEmail = data.email;
+      state.authToken = data.token;
+      localStorage.setItem('gymtrack_user_email', data.email);
+      localStorage.setItem('gymtrack_auth_token', data.token);
+
+      updateAuthUI();
+      closeModal('modal-auth');
+
+      // Si l'utilisateur avait une routine locale, la sauvegarder
+      if (Object.keys(state.routine).length > 0) {
+        await fetch(getApiUrl('/api/routine'), {
+          method: 'POST',
+          headers: getAuthHeaders(),
+          body: JSON.stringify(state.routine)
+        });
+      }
+
+      await fetchRoutine();
+      await fetchProgress();
+      playTick(800);
+    } else {
+      const err = await res.json();
+      alert(err.detail || "Erreur lors de la création du compte.");
+    }
+  } catch (err) {
+    alert("Erreur réseau.");
+  }
+}
+
+async function logoutUser() {
+  if (state.authToken) {
+    fetch('/api/auth/logout', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: state.authToken })
+    }).catch(() => {});
+  }
+
   state.userEmail = '';
+  state.authToken = '';
   localStorage.removeItem('gymtrack_user_email');
+  localStorage.removeItem('gymtrack_auth_token');
+
   updateAuthUI();
   closeModal('modal-auth');
 
-  // Recharger la routine locale
   await fetchRoutine();
   await fetchProgress();
   playTick(400);
@@ -358,7 +471,7 @@ function renderDayView() {
 }
 
 // ==========================================
-// 8. SUIVI DU POIDS & MAINTIEN (+ / -)
+// 8. SUIVI DU POIDS & SYNCHRONISATION MULTI-JOURS
 // ==========================================
 
 function renderExerciseCard(ex, dayKey) {
@@ -479,13 +592,26 @@ function applyWeightChange(dayKey, exerciseId, delta) {
   let newW = Math.max(0, Math.round((currentW + delta) * 10) / 10);
   if (newW === currentW) return;
 
-  ex.weight = newW;
-  playTick(delta > 0 ? 550 : 380);
+  const targetName = ex.name.trim().toLowerCase();
 
-  const valEl = document.getElementById(`weight-val-${exerciseId}`);
-  if (valEl) {
-    valEl.innerHTML = `${newW} <span class="text-xs text-slate-400 font-sans font-normal">kg</span>`;
+  // SYNCHRONISATION MULTI-JOURS :
+  // Met à jour la charge sur TOUS les jours où le même exercice existe !
+  for (const d of DAYS_OF_WEEK) {
+    const dObj = state.routine[d.key];
+    if (dObj && dObj.exercises) {
+      for (const e of dObj.exercises) {
+        if (e.name.trim().toLowerCase() === targetName) {
+          e.weight = newW;
+          const valEl = document.getElementById(`weight-val-${e.id}`);
+          if (valEl) {
+            valEl.innerHTML = `${newW} <span class="text-xs text-slate-400 font-sans font-normal">kg</span>`;
+          }
+        }
+      }
+    }
   }
+
+  playTick(delta > 0 ? 550 : 380);
 
   const cacheKey = state.userEmail ? `gymtrack_routine_${state.userEmail}` : 'gymtrack_routine';
   localStorage.setItem(cacheKey, JSON.stringify(state.routine));
@@ -501,9 +627,9 @@ function debounceSyncWeight(dayKey, exerciseId, newWeight) {
 
   state.syncDebounceTimers[key] = setTimeout(async () => {
     try {
-      await fetch('/api/routine/weight', {
+      await fetch(getApiUrl('/api/routine/weight'), {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAuthHeaders(),
         body: JSON.stringify({
           day: dayKey,
           exercise_id: exerciseId,
@@ -564,7 +690,6 @@ function populateChartExerciseDropdown() {
     </option>
   `).join('');
 
-  // Sélectionner le 1er exercice si aucun n'est actif
   if (!state.selectedChartExercise || !exercises.some(e => e.name === state.selectedChartExercise)) {
     state.selectedChartExercise = exercises[0].name;
     select.value = exercises[0].name;
@@ -585,7 +710,7 @@ async function loadAndRenderExerciseChart(exerciseName) {
 
   try {
     const url = getApiUrl(`/api/progress/history?exercise=${encodeURIComponent(exerciseName)}`);
-    const res = await fetch(url);
+    const res = await fetch(url, { headers: getAuthHeaders() });
     if (!res.ok) return;
 
     const data = await res.json();
@@ -619,7 +744,6 @@ function renderExerciseChartUI(data) {
     }
   }
 
-  // Préparer les données pour Chart.js
   const canvas = document.getElementById('progress-chart');
   if (!canvas || !window.Chart) return;
 
@@ -645,13 +769,11 @@ function renderExerciseChartUI(data) {
     weights.push(h.weight);
   });
 
-  // Calcul du min et max dynamique pour un zoom élégant
   const minW = Math.max(0, Math.floor(Math.min(...weights) - 5));
   const maxW = Math.ceil(Math.max(...weights) + 5);
 
   const ctx = canvas.getContext('2d');
 
-  // Dégradé émeraude sous la courbe
   const gradient = ctx.createLinearGradient(0, 0, 0, 300);
   gradient.addColorStop(0, 'rgba(16, 185, 129, 0.35)');
   gradient.addColorStop(1, 'rgba(16, 185, 129, 0.0)');
@@ -736,7 +858,7 @@ function openModal(modalId) {
       const ta = document.getElementById('ai-text-input');
       if (ta) ta.focus();
     } else if (modalId === 'modal-auth') {
-      const emInput = document.getElementById('input-gmail-address');
+      const emInput = document.getElementById('input-auth-email');
       if (emInput) emInput.focus();
     }
   }
@@ -764,9 +886,9 @@ async function submitManualExercise() {
   }
 
   try {
-    const res = await fetch('/api/routine/exercise', {
+    const res = await fetch(getApiUrl('/api/routine/exercise'), {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders(),
       body: JSON.stringify({
         day,
         name,
@@ -822,9 +944,9 @@ async function submitAIImport() {
   if (btnText) btnText.textContent = "Analyse IA en cours...";
 
   try {
-    const res = await fetch('/api/ai/parse', {
+    const res = await fetch(getApiUrl('/api/ai/parse'), {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders(),
       body: JSON.stringify({
         text,
         email: state.userEmail || null
@@ -860,7 +982,10 @@ async function deleteExercise(dayKey, exerciseId) {
 
   try {
     const url = getApiUrl(`/api/routine/exercise/${dayKey}/${exerciseId}`);
-    const res = await fetch(url, { method: 'DELETE' });
+    const res = await fetch(url, {
+      method: 'DELETE',
+      headers: getAuthHeaders()
+    });
 
     if (res.ok) {
       if (state.routine[dayKey] && state.routine[dayKey].exercises) {
