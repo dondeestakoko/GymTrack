@@ -15,6 +15,9 @@ GROQ_MODEL = os.getenv("GROQ_MODEL", "qwen/qwen3.8-27b").strip()
 PORT = int(os.getenv("PORT", "8000"))
 HOST = os.getenv("HOST", "0.0.0.0")
 
-DB_PATH = BASE_DIR / "gymtrack.db"
+if os.getenv("VERCEL"):
+    DB_PATH = Path("/tmp/gymtrack.db")
+else:
+    DB_PATH = BASE_DIR / "gymtrack.db"
 FRONTEND_DIR = BASE_DIR / "frontend"
 
