@@ -1,0 +1,155 @@
+/* GymTrack Modern Styling & Multi-Theme System */
+
+:root, body.theme-neon {
+  --bg-main: #070a12;
+  --bg-card: #0f1626;
+  --bg-card-sub: #172036;
+  --border-color: #1e2c47;
+  --accent: #10b981;
+  --accent-hover: #059669;
+  --accent-light: #34d399;
+  --accent-glow: rgba(16, 185, 129, 0.25);
+  --accent-text: #022c22;
+  --text-primary: #f8fafc;
+  --text-secondary: #94a3b8;
+  --text-muted: #64748b;
+  --badge-bg: rgba(16, 185, 129, 0.15);
+  --badge-text: #34d399;
+}
+
+body.theme-cyber {
+  --bg-main: #040814;
+  --bg-card: #0a1329;
+  --bg-card-sub: #111e3f;
+  --border-color: #1a2f5a;
+  --accent: #06b6d4;
+  --accent-hover: #0891b2;
+  --accent-light: #22d3ee;
+  --accent-glow: rgba(6, 182, 212, 0.28);
+  --accent-text: #083344;
+  --text-primary: #f0fdfa;
+  --text-secondary: #94a3b8;
+  --text-muted: #64748b;
+  --badge-bg: rgba(6, 182, 212, 0.15);
+  --badge-text: #22d3ee;
+}
+
+body.theme-crimson {
+  --bg-main: #0d060a;
+  --bg-card: #190c14;
+  --bg-card-sub: #271220;
+  --border-color: #3f1a30;
+  --accent: #f43f5e;
+  --accent-hover: #e11d48;
+  --accent-light: #fb7185;
+  --accent-glow: rgba(244, 63, 94, 0.28);
+  --accent-text: #4c0519;
+  --text-primary: #fff1f2;
+  --text-secondary: #fda4af;
+  --text-muted: #9f1239;
+  --badge-bg: rgba(244, 63, 94, 0.15);
+  --badge-text: #fb7185;
+}
+
+body.theme-light {
+  --bg-main: #f1f5f9;
+  --bg-card: #ffffff;
+  --bg-card-sub: #f8fafc;
+  --border-color: #e2e8f0;
+  --accent: #2563eb;
+  --accent-hover: #1d4ed8;
+  --accent-light: #3b82f6;
+  --accent-glow: rgba(37, 99, 235, 0.2);
+  --accent-text: #ffffff;
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #94a3b8;
+  --badge-bg: rgba(37, 99, 235, 0.1);
+  --badge-text: #2563eb;
+}
+
+body {
+  background-color: var(--bg-main);
+  color: var(--text-primary);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  margin: 0;
+  padding: 0;
+  -webkit-tap-highlight-color: transparent;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Custom Utilities based on theme variables */
+.bg-app-main { background-color: var(--bg-main); }
+.bg-app-card { background-color: var(--bg-card); }
+.bg-app-card-sub { background-color: var(--bg-card-sub); }
+.border-app { border-color: var(--border-color); }
+.text-app-primary { color: var(--text-primary); }
+.text-app-secondary { color: var(--text-secondary); }
+.text-app-muted { color: var(--text-muted); }
+.text-app-accent { color: var(--accent); }
+.bg-app-accent { background-color: var(--accent); color: var(--accent-text); }
+.bg-app-accent-glow { box-shadow: 0 0 15px var(--accent-glow); }
+.bg-app-badge { background-color: var(--badge-bg); color: var(--badge-text); }
+
+/* Prevent context menu and text selection during button hold */
+.hold-btn {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: manipulation;
+  cursor: pointer;
+  transition: transform 0.08s ease, background-color 0.15s ease;
+}
+
+.hold-btn:active {
+  transform: scale(0.92);
+}
+
+/* Custom scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border-color);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--text-muted);
+}
+
+/* Pulsing and glowing indicators */
+@keyframes softPulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.75; transform: scale(1.05); }
+}
+
+.animate-pulse-slow {
+  animation: softPulse 2.2s infinite ease-in-out;
+}
+
+/* Mobile Safe Areas */
+.safe-bottom-pad {
+  padding-bottom: max(1.2rem, env(safe-area-inset-bottom));
+}
+
+.safe-top-pad {
+  padding-top: max(0.5rem, env(safe-area-inset-top));
+}
+
+/* Custom modal transitions */
+.modal-backdrop {
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+/* Floating Rest Timer */
+.floating-timer {
+  box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.5), 0 0 15px var(--accent-glow);
+}
+

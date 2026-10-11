@@ -218,3 +218,8 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# GymTrack Local Data & Config
+.env
+gymtrack.db
+*.db
