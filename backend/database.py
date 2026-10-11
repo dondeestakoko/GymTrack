@@ -118,9 +118,16 @@ def init_db():
         exercise_name TEXT NOT NULL,
         day_key TEXT NOT NULL,
         weight REAL NOT NULL,
-        recorded_at TEXT NOT NULL
+        recorded_at TEXT NOT NULL,
+        user_email TEXT DEFAULT ''
     );
     """)
+
+    # Migration douce si la table existait sans user_email
+    cursor.execute("PRAGMA table_info(weight_history)")
+    cols = [col[1] for col in cursor.fetchall()]
+    if "user_email" not in cols:
+        cursor.execute("ALTER TABLE weight_history ADD COLUMN user_email TEXT DEFAULT ''")
 
     conn.commit()
 
@@ -133,13 +140,34 @@ def init_db():
 
     conn.close()
 
+def get_routine_key(email: Optional[str] = None) -> str:
+    if email and email.strip():
+        clean = email.strip().lower()
+        return f"user_routine:{clean}"
+    return "user_routine"
+
 # --- Routine Operations ---
 
-def get_routine() -> Dict[str, Any]:
+def get_routine(email: Optional[str] = None) -> Dict[str, Any]:
+    key = get_routine_key(email)
     conn = get_connection()
     cursor = conn.cursor()
-    cursor.execute("SELECT value FROM user_settings WHERE key = 'user_routine'")
+    cursor.execute("SELECT value FROM user_settings WHERE key = ?", (key,))
     row = cursor.fetchone()
+
+    # Si l'utilisateur connecté n'a pas encore de routine propre, initialiser avec la routine par défaut
+    if not row and email and email.strip():
+        cursor.execute("SELECT value FROM user_settings WHERE key = 'user_routine'")
+        default_row = cursor.fetchone()
+        init_val = default_row["value"] if default_row else json.dumps(DEFAULT_ROUTINE)
+        cursor.execute("INSERT INTO user_settings (key, value) VALUES (?, ?)", (key, init_val))
+        conn.commit()
+        conn.close()
+        try:
+            return json.loads(init_val)
+        except Exception:
+            return DEFAULT_ROUTINE
+
     conn.close()
     if row:
         try:
@@ -148,20 +176,21 @@ def get_routine() -> Dict[str, Any]:
             pass
     return DEFAULT_ROUTINE
 
-def save_routine(routine_data: Dict[str, Any]) -> Dict[str, Any]:
+def save_routine(routine_data: Dict[str, Any], email: Optional[str] = None) -> Dict[str, Any]:
+    key = get_routine_key(email)
     conn = get_connection()
     cursor = conn.cursor()
     cursor.execute("""
         INSERT INTO user_settings (key, value)
-        VALUES ('user_routine', ?)
+        VALUES (?, ?)
         ON CONFLICT(key) DO UPDATE SET value = excluded.value
-    """, (json.dumps(routine_data),))
+    """, (key, json.dumps(routine_data)))
     conn.commit()
     conn.close()
     return routine_data
 
-def update_exercise_weight(day_key: str, exercise_id: str, new_weight: float) -> Dict[str, Any]:
-    routine = get_routine()
+def update_exercise_weight(day_key: str, exercise_id: str, new_weight: float, email: Optional[str] = None) -> Dict[str, Any]:
+    routine = get_routine(email)
     day_key = day_key.lower().strip()
     if day_key not in routine:
         return {"error": f"Jour {day_key} introuvable"}
@@ -178,22 +207,23 @@ def update_exercise_weight(day_key: str, exercise_id: str, new_weight: float) ->
     if not ex_found:
         return {"error": f"Exercice {exercise_id} introuvable"}
 
-    save_routine(routine)
+    save_routine(routine, email)
 
+    clean_email = (email or "").strip().lower()
     # Enregistrer dans l'historique de progression
     conn = get_connection()
     cursor = conn.cursor()
     cursor.execute("""
-        INSERT INTO weight_history (id, exercise_name, day_key, weight, recorded_at)
-        VALUES (?, ?, ?, ?, ?)
-    """, (str(uuid.uuid4()), ex_found["name"], day_key, float(new_weight), datetime.now().isoformat()))
+        INSERT INTO weight_history (id, exercise_name, day_key, weight, recorded_at, user_email)
+        VALUES (?, ?, ?, ?, ?, ?)
+    """, (str(uuid.uuid4()), ex_found["name"], day_key, float(new_weight), datetime.now().isoformat(), clean_email))
     conn.commit()
     conn.close()
 
     return {"status": "success", "exercise": ex_found}
 
-def add_exercise(day_key: str, name: str, sets: int = 3, reps: str = "10", weight: float = 20.0) -> Dict[str, Any]:
-    routine = get_routine()
+def add_exercise(day_key: str, name: str, sets: int = 3, reps: str = "10", weight: float = 20.0, email: Optional[str] = None) -> Dict[str, Any]:
+    routine = get_routine(email)
     day_key = day_key.lower().strip()
     if day_key not in routine:
         routine[day_key] = {"title": day_key.capitalize(), "is_rest": False, "exercises": []}
@@ -208,22 +238,22 @@ def add_exercise(day_key: str, name: str, sets: int = 3, reps: str = "10", weigh
         "initial_weight": float(weight)
     }
     routine[day_key]["exercises"].append(new_ex)
-    save_routine(routine)
+    save_routine(routine, email)
     return {"status": "success", "exercise": new_ex}
 
-def delete_exercise(day_key: str, exercise_id: str) -> Dict[str, Any]:
-    routine = get_routine()
+def delete_exercise(day_key: str, exercise_id: str, email: Optional[str] = None) -> Dict[str, Any]:
+    routine = get_routine(email)
     day_key = day_key.lower().strip()
     if day_key in routine:
         routine[day_key]["exercises"] = [
             ex for ex in routine[day_key].get("exercises", [])
             if str(ex.get("id")) != str(exercise_id)
         ]
-        save_routine(routine)
+        save_routine(routine, email)
     return {"status": "success"}
 
-def get_progress_stats() -> Dict[str, Any]:
-    routine = get_routine()
+def get_progress_stats(email: Optional[str] = None) -> Dict[str, Any]:
+    routine = get_routine(email)
     total_exercises = 0
     total_tracked_weight = 0.0
     progress_records = []
@@ -247,4 +277,79 @@ def get_progress_stats() -> Dict[str, Any]:
         "total_exercises": total_exercises,
         "total_tracked_weight": round(total_tracked_weight, 1),
         "records": progress_records
+    }
+
+def get_exercise_history(exercise_name: str, email: Optional[str] = None) -> Dict[str, Any]:
+    clean_email = (email or "").strip().lower()
+    routine = get_routine(email)
+
+    ex_info = None
+    day_found = ""
+    for day_key, day_data in routine.items():
+        for ex in day_data.get("exercises", []):
+            if ex.get("name", "").lower() == exercise_name.lower() or str(ex.get("id")) == exercise_name:
+                ex_info = ex
+                day_found = day_key.capitalize()
+                break
+        if ex_info:
+            break
+
+    init_w = float(ex_info.get("initial_weight", ex_info.get("weight", 0))) if ex_info else 0.0
+    current_w = float(ex_info.get("weight", 0)) if ex_info else 0.0
+    resolved_name = ex_info.get("name") if ex_info else exercise_name
+
+    conn = get_connection()
+    cursor = conn.cursor()
+
+    if clean_email:
+        cursor.execute("""
+            SELECT weight, recorded_at 
+            FROM weight_history 
+            WHERE LOWER(exercise_name) = ? AND (user_email = ? OR user_email = '')
+            ORDER BY recorded_at ASC
+        """, (resolved_name.lower(), clean_email))
+    else:
+        cursor.execute("""
+            SELECT weight, recorded_at 
+            FROM weight_history 
+            WHERE LOWER(exercise_name) = ?
+            ORDER BY recorded_at ASC
+        """, (resolved_name.lower(),))
+
+    rows = cursor.fetchall()
+    conn.close()
+
+    points = []
+    for r in rows:
+        points.append({
+            "weight": float(r["weight"]),
+            "recorded_at": r["recorded_at"]
+        })
+
+    # Si pas d'historique, construire les points de référence
+    if not points:
+        points.append({
+            "weight": init_w,
+            "recorded_at": "Départ"
+        })
+        if current_w != init_w:
+            points.append({
+                "weight": current_w,
+                "recorded_at": "Actuel"
+            })
+    elif len(points) == 1 and points[0]["weight"] != current_w:
+        points.append({
+            "weight": current_w,
+            "recorded_at": "Actuel"
+        })
+
+    diff = round(current_w - init_w, 1)
+
+    return {
+        "exercise_name": resolved_name,
+        "day": day_found,
+        "initial_weight": init_w,
+        "current_weight": current_w,
+        "diff": diff,
+        "history": points
     }

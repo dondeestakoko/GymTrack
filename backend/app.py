@@ -1,7 +1,7 @@
 import os
 from pathlib import Path
 from typing import Dict, Any, Optional
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
@@ -14,8 +14,8 @@ database.init_db()
 
 app = FastAPI(
     title="GymTrack API",
-    description="Application de musculation épurée : Routine, IA et Suivi des Charges",
-    version="2.0.0"
+    description="Application de musculation épurée : Routine, IA, Suivi & Graphique multi-plateformes",
+    version="2.1.0"
 )
 
 # CORS
@@ -31,6 +31,7 @@ app.add_middleware(
 
 class ParseTextRequest(BaseModel):
     text: str
+    email: Optional[str] = None
 
 class AddExerciseRequest(BaseModel):
     day: str
@@ -38,11 +39,17 @@ class AddExerciseRequest(BaseModel):
     sets: Optional[int] = 3
     reps: Optional[str] = "10"
     weight: Optional[float] = 20.0
+    email: Optional[str] = None
 
 class UpdateWeightRequest(BaseModel):
     day: str
     exercise_id: str
     weight: float
+    email: Optional[str] = None
+
+class SyncUserRoutineRequest(BaseModel):
+    email: str
+    routine: Dict[str, Any]
 
 # --- Routes API ---
 
@@ -51,33 +58,39 @@ def health():
     return {"status": "ok", "app": "GymTrack"}
 
 @app.get("/api/routine")
-def get_user_routine():
-    return database.get_routine()
+def get_user_routine(email: Optional[str] = None):
+    return database.get_routine(email)
 
 @app.post("/api/routine")
-def save_user_routine(routine_data: Dict[str, Any]):
-    return database.save_routine(routine_data)
+def save_user_routine(routine_data: Dict[str, Any], email: Optional[str] = None):
+    return database.save_routine(routine_data, email)
 
 @app.post("/api/routine/exercise")
 def add_routine_exercise(req: AddExerciseRequest):
     if not req.name.strip():
         raise HTTPException(status_code=400, detail="Le nom de l'exercice est obligatoire.")
-    return database.add_exercise(req.day, req.name, req.sets or 3, req.reps or "10", req.weight or 0.0)
+    return database.add_exercise(req.day, req.name, req.sets or 3, req.reps or "10", req.weight or 0.0, req.email)
 
 @app.put("/api/routine/weight")
 def update_weight(req: UpdateWeightRequest):
-    res = database.update_exercise_weight(req.day, req.exercise_id, req.weight)
+    res = database.update_exercise_weight(req.day, req.exercise_id, req.weight, req.email)
     if "error" in res:
         raise HTTPException(status_code=404, detail=res["error"])
     return res
 
 @app.delete("/api/routine/exercise/{day}/{exercise_id}")
-def delete_routine_exercise(day: str, exercise_id: str):
-    return database.delete_exercise(day, exercise_id)
+def delete_routine_exercise(day: str, exercise_id: str, email: Optional[str] = None):
+    return database.delete_exercise(day, exercise_id, email)
 
 @app.get("/api/progress")
-def get_progress():
-    return database.get_progress_stats()
+def get_progress(email: Optional[str] = None):
+    return database.get_progress_stats(email)
+
+@app.get("/api/progress/history")
+def get_exercise_history(exercise: str = Query(...), email: Optional[str] = None):
+    if not exercise.strip():
+        raise HTTPException(status_code=400, detail="Le nom de l'exercice est requis.")
+    return database.get_exercise_history(exercise, email)
 
 # --- Parseur IA (Groq ou Local) ---
 
@@ -89,7 +102,7 @@ def parse_and_apply_text(req: ParseTextRequest):
     parsed = groq_service.parse_workout_program(req.text)
     
     # Convertir le format parsed en structure routine hebdomadaire
-    routine = database.get_routine()
+    routine = database.get_routine(req.email)
     days_map = {
         "lundi": "Lundi", "mardi": "Mardi", "mercredi": "Mercredi",
         "jeudi": "Jeudi", "vendredi": "Vendredi", "samedi": "Samedi", "dimanche": "Dimanche"
@@ -121,7 +134,7 @@ def parse_and_apply_text(req: ParseTextRequest):
                 "exercises": exs
             }
 
-    database.save_routine(routine)
+    database.save_routine(routine, req.email)
     return {"status": "success", "routine": routine}
 
 # --- Frontend Static Files & SPA Routing ---
