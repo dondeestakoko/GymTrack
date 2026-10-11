@@ -1,7 +1,7 @@
 import os
 from pathlib import Path
 from typing import Dict, Any, Optional
-from fastapi import FastAPI, HTTPException, UploadFile, File, Form
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
@@ -14,11 +14,11 @@ database.init_db()
 
 app = FastAPI(
     title="GymTrack API",
-    description="API de suivi de musculation avec analyse IA Groq",
-    version="1.0.0"
+    description="Application de musculation épurée : Routine, IA et Suivi des Charges",
+    version="2.0.0"
 )
 
-# CORS pour autoriser l'accès mobile et web
+# CORS
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -31,118 +31,98 @@ app.add_middleware(
 
 class ParseTextRequest(BaseModel):
     text: str
-    api_key: Optional[str] = None
 
-class SaveGroqKeyRequest(BaseModel):
-    api_key: str
+class AddExerciseRequest(BaseModel):
+    day: str
+    name: str
+    sets: Optional[int] = 3
+    reps: Optional[str] = "10"
+    weight: Optional[float] = 20.0
 
-class BodyWeightRequest(BaseModel):
-    weight_kg: float
+class UpdateWeightRequest(BaseModel):
+    day: str
+    exercise_id: str
+    weight: float
 
 # --- Routes API ---
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok", "app": "GymTrack", "version": "1.0.0"}
+    return {"status": "ok", "app": "GymTrack"}
 
-@app.get("/api/config")
-def get_config():
-    return {
-        "groq_configured": bool(config.GROQ_API_KEY),
-        "groq_model": config.GROQ_MODEL,
-        "firebase_ready": True
-    }
+@app.get("/api/routine")
+def get_user_routine():
+    return database.get_routine()
 
-@app.post("/api/settings/groq-key")
-def update_groq_key(req: SaveGroqKeyRequest):
-    new_key = req.api_key.strip()
-    config.GROQ_API_KEY = new_key
-    # Sauvegarder dans .env si possible
-    try:
-        env_path = config.ENV_PATH
-        content = ""
-        if env_path.exists():
-            content = env_path.read_text(encoding="utf-8")
-        if "GROQ_API_KEY=" in content:
-            import re
-            content = re.sub(r"GROQ_API_KEY=.*", f"GROQ_API_KEY={new_key}", content)
-        else:
-            content += f"\nGROQ_API_KEY={new_key}\n"
-        env_path.write_text(content, encoding="utf-8")
-    except Exception as e:
-        print(f"[Config] Erreur écriture .env: {e}")
-    
-    return {"status": "success", "groq_configured": bool(new_key)}
+@app.post("/api/routine")
+def save_user_routine(routine_data: Dict[str, Any]):
+    return database.save_routine(routine_data)
+
+@app.post("/api/routine/exercise")
+def add_routine_exercise(req: AddExerciseRequest):
+    if not req.name.strip():
+        raise HTTPException(status_code=400, detail="Le nom de l'exercice est obligatoire.")
+    return database.add_exercise(req.day, req.name, req.sets or 3, req.reps or "10", req.weight or 0.0)
+
+@app.put("/api/routine/weight")
+def update_weight(req: UpdateWeightRequest):
+    res = database.update_exercise_weight(req.day, req.exercise_id, req.weight)
+    if "error" in res:
+        raise HTTPException(status_code=404, detail=res["error"])
+    return res
+
+@app.delete("/api/routine/exercise/{day}/{exercise_id}")
+def delete_routine_exercise(day: str, exercise_id: str):
+    return database.delete_exercise(day, exercise_id)
+
+@app.get("/api/progress")
+def get_progress():
+    return database.get_progress_stats()
+
+# --- Parseur IA (Groq ou Local) ---
 
 @app.post("/api/ai/parse")
-def parse_text(req: ParseTextRequest):
+def parse_and_apply_text(req: ParseTextRequest):
     if not req.text.strip():
-        raise HTTPException(status_code=400, detail="Le texte du programme ne peut pas être vide.")
+        raise HTTPException(status_code=400, detail="Veuillez renseigner un texte.")
     
-    result = groq_service.parse_workout_program(req.text, custom_api_key=req.api_key)
-    return result
+    parsed = groq_service.parse_workout_program(req.text)
+    
+    # Convertir le format parsed en structure routine hebdomadaire
+    routine = database.get_routine()
+    days_map = {
+        "lundi": "Lundi", "mardi": "Mardi", "mercredi": "Mercredi",
+        "jeudi": "Jeudi", "vendredi": "Vendredi", "samedi": "Samedi", "dimanche": "Dimanche"
+    }
 
-@app.post("/api/ai/parse-file")
-async def parse_file(file: UploadFile = File(...), api_key: Optional[str] = Form(None)):
-    try:
-        content_bytes = await file.read()
-        text_content = content_bytes.decode("utf-8", errors="replace")
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=f"Erreur de lecture du fichier: {e}")
+    for day_obj in parsed.get("days", []):
+        dow = (day_obj.get("day_of_week") or "").lower().strip()
+        if dow in days_map:
+            is_rest = bool(day_obj.get("is_rest", False))
+            title = day_obj.get("name") or f"{days_map[dow]} — Entraînement"
+            notes = " • ".join(day_obj.get("nutrition_notes", [])) if is_rest else (day_obj.get("tips") or "")
+            
+            exs = []
+            for idx, ex in enumerate(day_obj.get("exercises", [])):
+                w = float(ex.get("starting_weight", 20.0) or 20.0)
+                exs.append({
+                    "id": f"{dow[:3]}_{idx+1}_{os.urandom(3).hex()}",
+                    "name": ex.get("name", "Exercice"),
+                    "sets": int(ex.get("sets", 3) or 3),
+                    "reps": str(ex.get("reps", "10")),
+                    "weight": w,
+                    "initial_weight": w
+                })
+            
+            routine[dow] = {
+                "title": title,
+                "is_rest": is_rest,
+                "notes": notes,
+                "exercises": exs
+            }
 
-    if not text_content.strip():
-        raise HTTPException(status_code=400, detail="Le fichier est vide.")
-
-    result = groq_service.parse_workout_program(text_content, custom_api_key=api_key)
-    return result
-
-# --- Programmes ---
-
-@app.get("/api/programs")
-def list_programs():
-    return database.get_programs()
-
-@app.get("/api/programs/{program_id}")
-def get_program_by_id(program_id: str):
-    prog = database.get_program(program_id)
-    if not prog:
-        raise HTTPException(status_code=404, detail="Programme introuvable.")
-    return prog
-
-@app.post("/api/programs")
-def create_program(program: Dict[str, Any]):
-    saved = database.save_program(program)
-    return saved
-
-@app.delete("/api/programs/{program_id}")
-def delete_program(program_id: str):
-    success = database.delete_program(program_id)
-    if not success:
-        raise HTTPException(status_code=404, detail="Programme introuvable.")
-    return {"status": "deleted", "id": program_id}
-
-# --- Séances & Workouts ---
-
-@app.get("/api/workouts")
-def list_workouts(limit: int = 50):
-    return database.get_workouts(limit=limit)
-
-@app.post("/api/workouts")
-def save_workout_log(workout: Dict[str, Any]):
-    saved = database.save_workout(workout)
-    return saved
-
-# --- Statistiques & Progression ---
-
-@app.get("/api/stats")
-def get_stats():
-    return database.get_stats()
-
-@app.post("/api/bodyweight")
-def add_bodyweight(req: BodyWeightRequest):
-    if req.weight_kg <= 0 or req.weight_kg > 400:
-        raise HTTPException(status_code=400, detail="Poids invalide.")
-    return database.record_bodyweight(req.weight_kg)
+    database.save_routine(routine)
+    return {"status": "success", "routine": routine}
 
 # --- Frontend Static Files & SPA Routing ---
 
@@ -153,11 +133,9 @@ if frontend_path.exists():
 
     @app.get("/{full_path:path}")
     async def serve_spa(full_path: str):
-        # Si le fichier demandé existe dans frontend, le renvoyer
         target = frontend_path / full_path
         if target.is_file():
             return FileResponse(target)
-        # Sinon, renvoyer index.html (pour navigation SPA et PWA)
         index_file = frontend_path / "index.html"
         if index_file.is_file():
             return FileResponse(index_file)

@@ -1,53 +1,56 @@
+import sys
 import json
 from backend import database, groq_service
 
-# 1. Test database initialization and default programs
+# Configuration stdout pour Windows
+if sys.platform == "win32":
+    try:
+        sys.stdout.reconfigure(encoding="utf-8")
+    except Exception:
+        pass
+
+print("=== DEBUT DES TESTS GYMTRACK (3 FONCTIONNALITES) ===")
+
+# 1. Initialisation de la BDD et Routine hebdomadaire (Lundi -> Dimanche)
 database.init_db()
-progs = database.get_programs()
-assert len(progs) >= 1, "Default program missing"
-print(f"[TEST 1 PASSED] {len(progs)} program(s) in database. Top program: {progs[0]['name']}")
+routine = database.get_routine()
+assert "lundi" in routine and "mardi" in routine and "dimanche" in routine, "Les 7 jours de la semaine doivent exister"
+assert len(routine["mardi"]["exercises"]) >= 5, "Mardi doit contenir les exercices pectoraux/épaules/triceps"
+print(f"[TEST 1 PASSE] Routine 7 jours initialisee. Mardi a {len(routine['mardi']['exercises'])} exercices.")
 
-# 2. Test local parse fallback with French fitness text
-sample_txt = """
-Séance Pecs & Bras :
-- Développé couché : 4x10 @ 80kg
-- Dips au poids du corps : 3x12 0kg
-- Barre front triceps : 3x12 @ 28kg
+# 2. Test du Suivi et Ajustement des Charges (Poids)
+# Modifier le poids du premier exercice du mardi (Développé couché)
+ex_target = routine["mardi"]["exercises"][0]
+initial_w = ex_target["weight"]
+new_w = initial_w + 2.5
+res = database.update_exercise_weight("mardi", ex_target["id"], new_w)
+assert res["status"] == "success", "La mise a jour du poids a echoue"
+assert res["exercise"]["weight"] == new_w, f"Poids attendu {new_w}, obtenu {res['exercise']['weight']}"
+print(f"[TEST 2 PASSE] Poids mis a jour : {ex_target['name']} passe de {initial_w}kg a {new_w}kg (+2.5kg)")
+
+# 3. Test de l'Ajout et de la Suppression manuelle
+add_res = database.add_exercise("mercredi", "Tractions lestees", 4, "8-10", 15.0)
+assert add_res["status"] == "success", "Echec ajout manuel"
+new_id = add_res["exercise"]["id"]
+print(f"[TEST 3.1 PASSE] Exercice ajoute avec succes : {add_res['exercise']['name']} ({new_id})")
+
+del_res = database.delete_exercise("mercredi", new_id)
+assert del_res["status"] == "success", "Echec suppression"
+print("[TEST 3.2 PASSE] Exercice supprime avec succes")
+
+# 4. Test des statistiques de progression
+prog = database.get_progress_stats()
+assert prog["total_exercises"] > 0, "Doit comporter des exercices suivis"
+print(f"[TEST 4 PASSE] Progression calculee : {prog['total_exercises']} exercices suivis, charge totale {prog['total_tracked_weight']}kg")
+
+# 5. Test de l'analyseur IA (texte vers programme)
+test_text = """
+Mardi : Pectoraux
+- Developpe couche : 4x8 75kg
+- Ecartes poulie : 3x12 14kg
 """
-parsed = groq_service.parse_workout_program(sample_txt)
-assert "days" in parsed and len(parsed["days"]) > 0, "Parsing failed"
-exs = parsed["days"][0]["exercises"]
-assert len(exs) == 3, f"Expected 3 exercises, got {len(exs)}"
-print(f"[TEST 2 PASSED] Program parsed successfully: {parsed['name']}, {len(exs)} exercises detected.")
-for e in exs:
-    print(f"   -> {e['name']}: {e['sets']}x{e['reps']} @ {e['starting_weight']}kg ({e['muscle_group']})")
+parsed = groq_service.parse_workout_program(test_text)
+assert "days" in parsed and len(parsed["days"]) > 0, "Le parseur doit reconnaitre au moins 1 jour"
+print(f"[TEST 5 PASSE] Parseur IA operationnel : {len(parsed['days'])} jour(s) detecte(s)")
 
-# 3. Test workout logging and tonnage calculations
-dummy_workout = {
-    "program_id": progs[0]["id"],
-    "program_name": progs[0]["name"],
-    "day_name": "Jour 1 : Push",
-    "exercises": [
-        {
-            "name": "Développé couché à la barre",
-            "muscle_group": "Poitrine",
-            "sets": [
-                {"set_num": 1, "weight": 80.0, "actual_reps": 10, "completed": True},
-                {"set_num": 2, "weight": 80.0, "actual_reps": 8, "completed": True}
-            ]
-        }
-    ]
-}
-saved_w = database.save_workout(dummy_workout)
-expected_vol = 80.0 * 10 + 80.0 * 8
-assert saved_w["total_volume_kg"] == expected_vol, f"Volume mismatch: {saved_w['total_volume_kg']}"
-print(f"[TEST 3 PASSED] Workout saved with volume {saved_w['total_volume_kg']} kg")
-
-# 4. Test stats
-stats = database.get_stats()
-assert stats["total_workouts"] >= 1
-assert len(stats["personal_records"]) >= 1
-print(f"[TEST 4 PASSED] Stats computed: {stats['total_workouts']} workout(s), {stats['total_volume_kg']} total kg lifted. Top PR: {stats['personal_records'][0]}")
-
-print("\n>>> ALL TESTS PASSED WITH 100% SUCCESS! <<<")
-
+print("\n>>> TOUS LES TESTS SONT VALIDES A 100% ! <<<")

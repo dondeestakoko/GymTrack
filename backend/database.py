@@ -10,43 +10,100 @@ def get_connection():
     conn.row_factory = sqlite3.Row
     return conn
 
+DEFAULT_ROUTINE = {
+    "lundi": {
+        "title": "Lundi — Repos + Jeûne",
+        "is_rest": True,
+        "notes": "🌙 Pas de musculation. Récupération & hydratation.",
+        "exercises": []
+    },
+    "mardi": {
+        "title": "Mardi — Pectoraux + Épaules + Triceps",
+        "is_rest": False,
+        "notes": "12h — Musculation (30g whey + 5g créatine après séance)",
+        "exercises": [
+            {"id": "mar_1", "name": "Développé couché", "sets": 4, "reps": "6-8", "weight": 70.0, "initial_weight": 70.0},
+            {"id": "mar_2", "name": "Développé incliné haltères", "sets": 3, "reps": "8-10", "weight": 24.0, "initial_weight": 24.0},
+            {"id": "mar_3", "name": "Écartés poulie", "sets": 3, "reps": "10-15", "weight": 12.0, "initial_weight": 12.0},
+            {"id": "mar_4", "name": "Développé épaules", "sets": 3, "reps": "8-10", "weight": 20.0, "initial_weight": 20.0},
+            {"id": "mar_5", "name": "Élévations latérales", "sets": 4, "reps": "12-15", "weight": 10.0, "initial_weight": 10.0},
+            {"id": "mar_6", "name": "Triceps poulie", "sets": 3, "reps": "10-12", "weight": 25.0, "initial_weight": 25.0},
+            {"id": "mar_7", "name": "Extension triceps au-dessus de la tête", "sets": 3, "reps": "12-15", "weight": 20.0, "initial_weight": 20.0},
+            {"id": "mar_8", "name": "Triceps corde", "sets": 3, "reps": "12-15", "weight": 20.0, "initial_weight": 20.0},
+            {"id": "mar_9", "name": "Pompes serrées", "sets": 3, "reps": "Échec", "weight": 0.0, "initial_weight": 0.0}
+        ]
+    },
+    "mercredi": {
+        "title": "Mercredi — Dos + Biceps",
+        "is_rest": False,
+        "notes": "12h — Musculation (Priorité à la qualité de contraction)",
+        "exercises": [
+            {"id": "mer_1", "name": "Tractions / tirage vertical", "sets": 4, "reps": "6-10", "weight": 60.0, "initial_weight": 60.0},
+            {"id": "mer_2", "name": "Rowing barre", "sets": 4, "reps": "8-10", "weight": 60.0, "initial_weight": 60.0},
+            {"id": "mer_3", "name": "Tirage horizontal", "sets": 3, "reps": "8-12", "weight": 55.0, "initial_weight": 55.0},
+            {"id": "mer_4", "name": "Tirage vertical prise neutre", "sets": 3, "reps": "10-12", "weight": 50.0, "initial_weight": 50.0},
+            {"id": "mer_5", "name": "Face pull", "sets": 3, "reps": "12-15", "weight": 20.0, "initial_weight": 20.0},
+            {"id": "mer_6", "name": "Curl barre", "sets": 3, "reps": "8-10", "weight": 25.0, "initial_weight": 25.0},
+            {"id": "mer_7", "name": "Curl incliné haltères", "sets": 3, "reps": "10-12", "weight": 12.0, "initial_weight": 12.0},
+            {"id": "mer_8", "name": "Curl marteau", "sets": 3, "reps": "10-12", "weight": 14.0, "initial_weight": 14.0},
+            {"id": "mer_9", "name": "Curl poulie", "sets": 3, "reps": "12-15", "weight": 15.0, "initial_weight": 15.0}
+        ]
+    },
+    "jeudi": {
+        "title": "Jeudi — Repos + Jeûne",
+        "is_rest": True,
+        "notes": "🌙 Récupération complète. Pas de musculation. 5g créatine au repas.",
+        "exercises": []
+    },
+    "vendredi": {
+        "title": "Vendredi — Jambes",
+        "is_rest": False,
+        "notes": "12h — Musculation (Bas du corps)",
+        "exercises": [
+            {"id": "ven_1", "name": "Squat", "sets": 4, "reps": "6-8", "weight": 80.0, "initial_weight": 80.0},
+            {"id": "ven_2", "name": "Presse à cuisses", "sets": 3, "reps": "8-12", "weight": 140.0, "initial_weight": 140.0},
+            {"id": "ven_3", "name": "Soulevé de terre roumain", "sets": 3, "reps": "8-10", "weight": 70.0, "initial_weight": 70.0},
+            {"id": "ven_4", "name": "Leg curl", "sets": 3, "reps": "10-12", "weight": 40.0, "initial_weight": 40.0},
+            {"id": "ven_5", "name": "Leg extension", "sets": 3, "reps": "12-15", "weight": 45.0, "initial_weight": 45.0},
+            {"id": "ven_6", "name": "Mollets", "sets": 4, "reps": "12-15", "weight": 50.0, "initial_weight": 50.0}
+        ]
+    },
+    "samedi": {
+        "title": "Samedi — Upper + Spécial Bras 🔥",
+        "is_rest": False,
+        "notes": "12h — Grosse séance bras de la semaine",
+        "exercises": [
+            {"id": "sam_1", "name": "Développé incliné machine", "sets": 3, "reps": "8-12", "weight": 50.0, "initial_weight": 50.0},
+            {"id": "sam_2", "name": "Tirage horizontal", "sets": 3, "reps": "8-12", "weight": 55.0, "initial_weight": 55.0},
+            {"id": "sam_3", "name": "Développé épaules", "sets": 3, "reps": "8-12", "weight": 22.0, "initial_weight": 22.0},
+            {"id": "sam_4", "name": "Tirage vertical", "sets": 3, "reps": "8-12", "weight": 55.0, "initial_weight": 55.0},
+            {"id": "sam_5", "name": "Élévations latérales", "sets": 3, "reps": "12-15", "weight": 10.0, "initial_weight": 10.0},
+            {"id": "sam_6", "name": "Curl biceps", "sets": 4, "reps": "10-12", "weight": 14.0, "initial_weight": 14.0},
+            {"id": "sam_7", "name": "Triceps poulie", "sets": 4, "reps": "10-12", "weight": 25.0, "initial_weight": 25.0},
+            {"id": "sam_8", "name": "Curl marteau", "sets": 3, "reps": "10-12", "weight": 14.0, "initial_weight": 14.0},
+            {"id": "sam_9", "name": "Extension triceps au-dessus de la tête", "sets": 3, "reps": "12-15", "weight": 20.0, "initial_weight": 20.0}
+        ]
+    },
+    "dimanche": {
+        "title": "Dimanche — Jambes + Abdos",
+        "is_rest": False,
+        "notes": "12h — Musculation (Fin de cycle)",
+        "exercises": [
+            {"id": "dim_1", "name": "Hack squat / presse", "sets": 4, "reps": "8-10", "weight": 100.0, "initial_weight": 100.0},
+            {"id": "dim_2", "name": "Fentes bulgares", "sets": 3, "reps": "8-10", "weight": 14.0, "initial_weight": 14.0},
+            {"id": "dim_3", "name": "Leg curl", "sets": 3, "reps": "10-12", "weight": 40.0, "initial_weight": 40.0},
+            {"id": "dim_4", "name": "Hip thrust", "sets": 3, "reps": "8-12", "weight": 80.0, "initial_weight": 80.0},
+            {"id": "dim_5", "name": "Leg extension", "sets": 3, "reps": "12-15", "weight": 45.0, "initial_weight": 45.0},
+            {"id": "dim_6", "name": "Mollets", "sets": 4, "reps": "12-15", "weight": 50.0, "initial_weight": 50.0},
+            {"id": "dim_7", "name": "Crunch poulie", "sets": 3, "reps": "12-15", "weight": 30.0, "initial_weight": 30.0},
+            {"id": "dim_8", "name": "Relevés de jambes", "sets": 3, "reps": "10-15", "weight": 0.0, "initial_weight": 0.0}
+        ]
+    }
+}
+
 def init_db():
     conn = get_connection()
     cursor = conn.cursor()
-
-    cursor.execute("""
-    CREATE TABLE IF NOT EXISTS programs (
-        id TEXT PRIMARY KEY,
-        name TEXT NOT NULL,
-        description TEXT,
-        target_days_per_week INTEGER DEFAULT 3,
-        data_json TEXT NOT NULL,
-        created_at TEXT NOT NULL
-    );
-    """)
-
-    cursor.execute("""
-    CREATE TABLE IF NOT EXISTS workouts (
-        id TEXT PRIMARY KEY,
-        program_id TEXT,
-        program_name TEXT,
-        day_name TEXT NOT NULL,
-        started_at TEXT NOT NULL,
-        completed_at TEXT,
-        total_volume_kg REAL DEFAULT 0.0,
-        total_sets INTEGER DEFAULT 0,
-        duration_seconds INTEGER DEFAULT 0,
-        exercises_json TEXT NOT NULL
-    );
-    """)
-
-    cursor.execute("""
-    CREATE TABLE IF NOT EXISTS bodyweight (
-        id TEXT PRIMARY KEY,
-        weight_kg REAL NOT NULL,
-        recorded_at TEXT NOT NULL
-    );
-    """)
 
     cursor.execute("""
     CREATE TABLE IF NOT EXISTS user_settings (
@@ -55,403 +112,139 @@ def init_db():
     );
     """)
 
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS weight_history (
+        id TEXT PRIMARY KEY,
+        exercise_name TEXT NOT NULL,
+        day_key TEXT NOT NULL,
+        weight REAL NOT NULL,
+        recorded_at TEXT NOT NULL
+    );
+    """)
+
     conn.commit()
 
-    # Si aucun programme n'existe, insérer un programme de démarrage complet (PPL)
-    cursor.execute("SELECT COUNT(*) FROM programs")
-    count = cursor.fetchone()[0]
-    if count == 0:
-        default_ppl = {
-            "name": "Push Pull Legs (PPL) - Fondations & Force",
-            "description": "Programme classique et ultra-efficace en 3 séances pour progresser en masse et en force.",
-            "target_days_per_week": 3,
-            "days": [
-                {
-                    "name": "Jour 1 : Push (Pectoraux, Épaules, Triceps)",
-                    "focus": "Pectoraux / Épaules / Triceps",
-                    "exercises": [
-                        {
-                            "name": "Développé couché à la barre",
-                            "muscle_group": "Poitrine",
-                            "sets": 4,
-                            "reps": "8-10",
-                            "starting_weight": 60.0,
-                            "rest_seconds": 120,
-                            "notes": "Descente contrôlée, pieds bien ancrés au sol"
-                        },
-                        {
-                            "name": "Développé incliné aux haltères",
-                            "muscle_group": "Poitrine",
-                            "sets": 3,
-                            "reps": "10-12",
-                            "starting_weight": 22.0,
-                            "rest_seconds": 90,
-                            "notes": "Banc incliné à 30 degrés pour cibler le haut des pecs"
-                        },
-                        {
-                            "name": "Développé militaire barre ou haltères",
-                            "muscle_group": "Épaules",
-                            "sets": 3,
-                            "reps": "8-10",
-                            "starting_weight": 35.0,
-                            "rest_seconds": 90,
-                            "notes": "Gainage des abdos pour protéger les lombaires"
-                        },
-                        {
-                            "name": "Élévations latérales aux haltères",
-                            "muscle_group": "Épaules",
-                            "sets": 4,
-                            "reps": "12-15",
-                            "starting_weight": 10.0,
-                            "rest_seconds": 60,
-                            "notes": "Contrôle en haut du mouvement"
-                        },
-                        {
-                            "name": "Extensions triceps à la poulie haute",
-                            "muscle_group": "Bras",
-                            "sets": 3,
-                            "reps": "12",
-                            "starting_weight": 25.0,
-                            "rest_seconds": 60,
-                            "notes": "Coudes verrouillés le long du corps"
-                        }
-                    ]
-                },
-                {
-                    "name": "Jour 2 : Pull (Dos, Arrière d'épaules, Biceps)",
-                    "focus": "Dos / Biceps",
-                    "exercises": [
-                        {
-                            "name": "Tractions pronation ou Tirage vertical",
-                            "muscle_group": "Dos",
-                            "sets": 4,
-                            "reps": "8-10",
-                            "starting_weight": 55.0,
-                            "rest_seconds": 90,
-                            "notes": "Tirer avec les coudes, serrer les omoplates"
-                        },
-                        {
-                            "name": "Rowing barre buste penché",
-                            "muscle_group": "Dos",
-                            "sets": 4,
-                            "reps": "8-10",
-                            "starting_weight": 50.0,
-                            "rest_seconds": 90,
-                            "notes": "Dos bien droit et gainé"
-                        },
-                        {
-                            "name": "Face Pulls à la poulie",
-                            "muscle_group": "Épaules",
-                            "sets": 3,
-                            "reps": "15",
-                            "starting_weight": 20.0,
-                            "rest_seconds": 60,
-                            "notes": "Excellente santé des épaules"
-                        },
-                        {
-                            "name": "Curl biceps barre EZ",
-                            "muscle_group": "Bras",
-                            "sets": 3,
-                            "reps": "10-12",
-                            "starting_weight": 25.0,
-                            "rest_seconds": 60,
-                            "notes": "Pas d'élan avec le bassin"
-                        },
-                        {
-                            "name": "Curl marteau aux haltères",
-                            "muscle_group": "Bras",
-                            "sets": 3,
-                            "reps": "12",
-                            "starting_weight": 12.0,
-                            "rest_seconds": 60,
-                            "notes": "Travail du brachial antérieur et avant-bras"
-                        }
-                    ]
-                },
-                {
-                    "name": "Jour 3 : Legs & Abdos (Quadriceps, Ischios, Mollets)",
-                    "focus": "Bas du corps / Abdos",
-                    "exercises": [
-                        {
-                            "name": "Squat à la barre guidée ou libre",
-                            "muscle_group": "Jambes",
-                            "sets": 4,
-                            "reps": "8-10",
-                            "starting_weight": 70.0,
-                            "rest_seconds": 120,
-                            "notes": "Descendre au moins aux cuisses parallèles"
-                        },
-                        {
-                            "name": "Presse à cuisses",
-                            "muscle_group": "Jambes",
-                            "sets": 3,
-                            "reps": "10-12",
-                            "starting_weight": 120.0,
-                            "rest_seconds": 90,
-                            "notes": "Ne pas verrouiller complètement les genoux"
-                        },
-                        {
-                            "name": "Leg Curl ischios allongé ou assis",
-                            "muscle_group": "Jambes",
-                            "sets": 3,
-                            "reps": "12",
-                            "starting_weight": 40.0,
-                            "rest_seconds": 60,
-                            "notes": "Contraction maximale à chaque répétition"
-                        },
-                        {
-                            "name": "Mollets debout à la machine",
-                            "muscle_group": "Jambes",
-                            "sets": 4,
-                            "reps": "15",
-                            "starting_weight": 50.0,
-                            "rest_seconds": 60,
-                            "notes": "Pause de 1s en bas pour éliminer l'élan élastique"
-                        },
-                        {
-                            "name": "Relevés de jambes suspendu (Abdos)",
-                            "muscle_group": "Abdos",
-                            "sets": 3,
-                            "reps": "15",
-                            "starting_weight": 0.0,
-                            "rest_seconds": 45,
-                            "notes": "Enrouler le bassin vers le haut"
-                        }
-                    ]
-                }
-            ]
-        }
-        prog_id = str(uuid.uuid4())
-        cursor.execute("""
-            INSERT INTO programs (id, name, description, target_days_per_week, data_json, created_at)
-            VALUES (?, ?, ?, ?, ?, ?)
-        """, (
-            prog_id,
-            default_ppl["name"],
-            default_ppl["description"],
-            default_ppl["target_days_per_week"],
-            json.dumps(default_ppl),
-            datetime.now().isoformat()
-        ))
-        
-        # Poids de corps initial par défaut
-        cursor.execute("""
-            INSERT INTO bodyweight (id, weight_kg, recorded_at)
-            VALUES (?, ?, ?)
-        """, (str(uuid.uuid4()), 75.0, datetime.now().isoformat()))
-        
+    # Initialiser la routine par défaut si absente
+    cursor.execute("SELECT value FROM user_settings WHERE key = 'user_routine'")
+    row = cursor.fetchone()
+    if not row:
+        cursor.execute("INSERT INTO user_settings (key, value) VALUES ('user_routine', ?)", (json.dumps(DEFAULT_ROUTINE),))
         conn.commit()
 
     conn.close()
 
-# --- Program CRUD ---
+# --- Routine Operations ---
 
-def get_programs() -> List[Dict[str, Any]]:
+def get_routine() -> Dict[str, Any]:
     conn = get_connection()
     cursor = conn.cursor()
-    cursor.execute("SELECT * FROM programs ORDER BY created_at DESC")
-    rows = cursor.fetchall()
-    results = []
-    for r in rows:
-        data = json.loads(r["data_json"])
-        data["id"] = r["id"]
-        data["created_at"] = r["created_at"]
-        results.append(data)
-    conn.close()
-    return results
-
-def get_program(program_id: str) -> Optional[Dict[str, Any]]:
-    conn = get_connection()
-    cursor = conn.cursor()
-    cursor.execute("SELECT * FROM programs WHERE id = ?", (program_id,))
+    cursor.execute("SELECT value FROM user_settings WHERE key = 'user_routine'")
     row = cursor.fetchone()
     conn.close()
     if row:
-        data = json.loads(row["data_json"])
-        data["id"] = row["id"]
-        data["created_at"] = row["created_at"]
-        return data
-    return None
+        try:
+            return json.loads(row["value"])
+        except Exception:
+            pass
+    return DEFAULT_ROUTINE
 
-def save_program(program_data: Dict[str, Any]) -> Dict[str, Any]:
+def save_routine(routine_data: Dict[str, Any]) -> Dict[str, Any]:
     conn = get_connection()
     cursor = conn.cursor()
-    prog_id = program_data.get("id") or str(uuid.uuid4())
-    program_data["id"] = prog_id
-    now = datetime.now().isoformat()
-    if "created_at" not in program_data:
-        program_data["created_at"] = now
-
-    name = program_data.get("name", "Programme sans titre")
-    description = program_data.get("description", "")
-    target_days = program_data.get("target_days_per_week", len(program_data.get("days", [])))
-
     cursor.execute("""
-        INSERT INTO programs (id, name, description, target_days_per_week, data_json, created_at)
-        VALUES (?, ?, ?, ?, ?, ?)
-        ON CONFLICT(id) DO UPDATE SET
-            name=excluded.name,
-            description=excluded.description,
-            target_days_per_week=excluded.target_days_per_week,
-            data_json=excluded.data_json
-    """, (prog_id, name, description, target_days, json.dumps(program_data), program_data["created_at"]))
-    
+        INSERT INTO user_settings (key, value)
+        VALUES ('user_routine', ?)
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value
+    """, (json.dumps(routine_data),))
     conn.commit()
     conn.close()
-    return program_data
+    return routine_data
 
-def delete_program(program_id: str) -> bool:
+def update_exercise_weight(day_key: str, exercise_id: str, new_weight: float) -> Dict[str, Any]:
+    routine = get_routine()
+    day_key = day_key.lower().strip()
+    if day_key not in routine:
+        return {"error": f"Jour {day_key} introuvable"}
+
+    ex_found = None
+    for ex in routine[day_key].get("exercises", []):
+        if str(ex.get("id")) == str(exercise_id) or ex.get("name").lower() == exercise_id.lower():
+            if "initial_weight" not in ex:
+                ex["initial_weight"] = ex.get("weight", 0)
+            ex["weight"] = float(new_weight)
+            ex_found = ex
+            break
+
+    if not ex_found:
+        return {"error": f"Exercice {exercise_id} introuvable"}
+
+    save_routine(routine)
+
+    # Enregistrer dans l'historique de progression
     conn = get_connection()
     cursor = conn.cursor()
-    cursor.execute("DELETE FROM programs WHERE id = ?", (program_id,))
-    deleted = cursor.rowcount > 0
-    conn.commit()
-    conn.close()
-    return deleted
-
-# --- Workouts CRUD ---
-
-def get_workouts(limit: int = 50) -> List[Dict[str, Any]]:
-    conn = get_connection()
-    cursor = conn.cursor()
-    cursor.execute("SELECT * FROM workouts ORDER BY started_at DESC LIMIT ?", (limit,))
-    rows = cursor.fetchall()
-    workouts = []
-    for r in rows:
-        exercises = json.loads(r["exercises_json"])
-        workouts.append({
-            "id": r["id"],
-            "program_id": r["program_id"],
-            "program_name": r["program_name"],
-            "day_name": r["day_name"],
-            "started_at": r["started_at"],
-            "completed_at": r["completed_at"],
-            "total_volume_kg": r["total_volume_kg"],
-            "total_sets": r["total_sets"],
-            "duration_seconds": r["duration_seconds"],
-            "exercises": exercises
-        })
-    conn.close()
-    return workouts
-
-def save_workout(workout_data: Dict[str, Any]) -> Dict[str, Any]:
-    conn = get_connection()
-    cursor = conn.cursor()
-    workout_id = workout_data.get("id") or str(uuid.uuid4())
-    workout_data["id"] = workout_id
-
-    # Calcul du volume total et du nombre de séries
-    total_volume = 0.0
-    total_sets = 0
-    exercises = workout_data.get("exercises", [])
-    
-    for ex in exercises:
-        for s in ex.get("sets", []):
-            if s.get("completed", True):
-                total_sets += 1
-                w = float(s.get("weight", 0) or 0)
-                r = int(s.get("actual_reps", 0) or 0)
-                total_volume += (w * r)
-
-    workout_data["total_volume_kg"] = round(total_volume, 1)
-    workout_data["total_sets"] = total_sets
-
     cursor.execute("""
-        INSERT INTO workouts (id, program_id, program_name, day_name, started_at, completed_at, total_volume_kg, total_sets, duration_seconds, exercises_json)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(id) DO UPDATE SET
-            completed_at=excluded.completed_at,
-            total_volume_kg=excluded.total_volume_kg,
-            total_sets=excluded.total_sets,
-            duration_seconds=excluded.duration_seconds,
-            exercises_json=excluded.exercises_json
-    """, (
-        workout_id,
-        workout_data.get("program_id", ""),
-        workout_data.get("program_name", "Séance Libre"),
-        workout_data.get("day_name", "Entraînement"),
-        workout_data.get("started_at", datetime.now().isoformat()),
-        workout_data.get("completed_at", datetime.now().isoformat()),
-        workout_data["total_volume_kg"],
-        total_sets,
-        workout_data.get("duration_seconds", 0),
-        json.dumps(exercises)
-    ))
-
+        INSERT INTO weight_history (id, exercise_name, day_key, weight, recorded_at)
+        VALUES (?, ?, ?, ?, ?)
+    """, (str(uuid.uuid4()), ex_found["name"], day_key, float(new_weight), datetime.now().isoformat()))
     conn.commit()
     conn.close()
-    return workout_data
 
-# --- Stats & Records ---
+    return {"status": "success", "exercise": ex_found}
 
-def get_stats() -> Dict[str, Any]:
-    conn = get_connection()
-    cursor = conn.cursor()
+def add_exercise(day_key: str, name: str, sets: int = 3, reps: str = "10", weight: float = 20.0) -> Dict[str, Any]:
+    routine = get_routine()
+    day_key = day_key.lower().strip()
+    if day_key not in routine:
+        routine[day_key] = {"title": day_key.capitalize(), "is_rest": False, "exercises": []}
 
-    cursor.execute("SELECT COUNT(*) FROM workouts")
-    total_workouts = cursor.fetchone()[0]
+    routine[day_key]["is_rest"] = False
+    new_ex = {
+        "id": f"{day_key[:3]}_{str(uuid.uuid4())[:8]}",
+        "name": name.strip(),
+        "sets": int(sets),
+        "reps": str(reps).strip(),
+        "weight": float(weight),
+        "initial_weight": float(weight)
+    }
+    routine[day_key]["exercises"].append(new_ex)
+    save_routine(routine)
+    return {"status": "success", "exercise": new_ex}
 
-    cursor.execute("SELECT SUM(total_volume_kg), SUM(duration_seconds) FROM workouts")
-    row_sum = cursor.fetchone()
-    total_volume_kg = round(row_sum[0] or 0.0, 1)
-    total_duration_sec = row_sum[1] or 0
+def delete_exercise(day_key: str, exercise_id: str) -> Dict[str, Any]:
+    routine = get_routine()
+    day_key = day_key.lower().strip()
+    if day_key in routine:
+        routine[day_key]["exercises"] = [
+            ex for ex in routine[day_key].get("exercises", [])
+            if str(ex.get("id")) != str(exercise_id)
+        ]
+        save_routine(routine)
+    return {"status": "success"}
 
-    cursor.execute("SELECT COUNT(*) FROM programs")
-    total_programs = cursor.fetchone()[0]
+def get_progress_stats() -> Dict[str, Any]:
+    routine = get_routine()
+    total_exercises = 0
+    total_tracked_weight = 0.0
+    progress_records = []
 
-    # Records personnels (PR) par exercice
-    cursor.execute("SELECT exercises_json FROM workouts")
-    workout_rows = cursor.fetchall()
-    prs: Dict[str, Dict[str, Any]] = {}
-
-    for w_row in workout_rows:
-        exercises = json.loads(w_row["exercises_json"])
-        for ex in exercises:
-            ex_name = ex.get("name", "").strip()
-            if not ex_name:
-                continue
-            for s in ex.get("sets", []):
-                if s.get("completed", True):
-                    weight = float(s.get("weight", 0) or 0)
-                    reps = int(s.get("actual_reps", 0) or 0)
-                    if ex_name not in prs or weight > prs[ex_name]["max_weight"]:
-                        prs[ex_name] = {
-                            "exercise": ex_name,
-                            "muscle_group": ex.get("muscle_group", "Autre"),
-                            "max_weight": weight,
-                            "reps_at_max": reps
-                        }
-
-    # Historique de poids de corps
-    cursor.execute("SELECT weight_kg, recorded_at FROM bodyweight ORDER BY recorded_at ASC")
-    bw_rows = cursor.fetchall()
-    bodyweight_history = [{"weight_kg": r["weight_kg"], "recorded_at": r["recorded_at"]} for r in bw_rows]
-
-    conn.close()
-
-    # Top 5 records
-    sorted_prs = sorted(prs.values(), key=lambda x: x["max_weight"], reverse=True)
+    for day_key, day_data in routine.items():
+        for ex in day_data.get("exercises", []):
+            total_exercises += 1
+            w = float(ex.get("weight", 0) or 0)
+            init_w = float(ex.get("initial_weight", w) or w)
+            diff = round(w - init_w, 1)
+            total_tracked_weight += w
+            progress_records.append({
+                "day": day_key.capitalize(),
+                "exercise": ex.get("name"),
+                "current_weight": w,
+                "initial_weight": init_w,
+                "diff": diff
+            })
 
     return {
-        "total_workouts": total_workouts,
-        "total_volume_kg": total_volume_kg,
-        "total_duration_minutes": round(total_duration_sec / 60, 1),
-        "total_programs": total_programs,
-        "personal_records": sorted_prs,
-        "bodyweight_history": bodyweight_history,
-        "latest_bodyweight": bodyweight_history[-1]["weight_kg"] if bodyweight_history else 75.0
+        "total_exercises": total_exercises,
+        "total_tracked_weight": round(total_tracked_weight, 1),
+        "records": progress_records
     }
-
-def record_bodyweight(weight_kg: float) -> Dict[str, Any]:
-    conn = get_connection()
-    cursor = conn.cursor()
-    entry_id = str(uuid.uuid4())
-    now = datetime.now().isoformat()
-    cursor.execute("""
-        INSERT INTO bodyweight (id, weight_kg, recorded_at)
-        VALUES (?, ?, ?)
-    """, (entry_id, weight_kg, now))
-    conn.commit()
-    conn.close()
-    return {"id": entry_id, "weight_kg": weight_kg, "recorded_at": now}
-
