@@ -78,6 +78,7 @@ class UpdateWeightRequest(BaseModel):
     day: str
     exercise_id: str
     weight: float
+    exercise_name: Optional[str] = None
     email: Optional[str] = None
 
 # --- Routes Authentification ---
@@ -139,7 +140,12 @@ def logout(req: LogoutRequest):
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok", "app": "GymTrack"}
+    return {
+        "status": "ok",
+        "app": "GymTrack",
+        "storage_mode": database.get_storage_mode(),
+        "persistent": database.get_storage_mode() in ("postgres", "sqlite_local"),
+    }
 
 @app.get("/api/routine")
 def get_user_routine(
@@ -182,7 +188,13 @@ def update_weight(
 ):
     auth_token = extract_token(authorization, token)
     enforce_access(req.email, auth_token)
-    res = database.update_exercise_weight(req.day, req.exercise_id, req.weight, req.email)
+    res = database.update_exercise_weight(
+        req.day,
+        req.exercise_id,
+        req.weight,
+        req.email,
+        exercise_name=req.exercise_name,
+    )
     if "error" in res:
         raise HTTPException(status_code=404, detail=res["error"])
     return res

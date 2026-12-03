@@ -1,36 +1,25 @@
 <!DOCTYPE html>
-<html lang="fr" class="dark">
+<html lang="fr">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-  <title>GymTrack - Musculation & Progression</title>
-  
+  <title>GYMTRACK — Routine & Progression</title>
+
   <!-- PWA Meta Tags -->
   <link rel="manifest" href="/static/manifest.json">
-  <meta name="theme-color" content="#10b981">
+  <meta name="theme-color" content="#00B8F0">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="GymTrack">
   <link rel="apple-touch-icon" href="/static/icons/icon-192.png">
 
+  <!-- Google Fonts: Space Grotesk + Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@600;700;800&display=swap" rel="stylesheet">
+
   <!-- Tailwind CSS CDN -->
   <script src="https://cdn.tailwindcss.com"></script>
-  <script>
-    tailwind.config = {
-      darkMode: 'class',
-      theme: {
-        extend: {
-          colors: {
-            brand: {
-              400: '#34d399',
-              500: '#10b981',
-              600: '#059669',
-            }
-          }
-        }
-      }
-    }
-  </script>
 
   <!-- Chart.js CDN -->
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
@@ -38,113 +27,171 @@
   <!-- Lucide Icons -->
   <script src="https://unpkg.com/lucide@latest"></script>
 
-  <!-- Custom Stylesheet -->
+  <!-- Custom Editorial Stylesheet -->
   <link rel="stylesheet" href="/static/styles.css">
 </head>
-<body class="theme-neon antialiased select-none min-h-screen flex flex-col bg-[#070a12] text-slate-100">
+<body class="bg-white text-black antialiased select-none min-h-screen flex flex-col">
 
   <!-- ========================================== -->
-  <!-- HEADER                                     -->
+  <!-- TOP EDITORIAL NAVBAR (C40 STYLE)           -->
   <!-- ========================================== -->
-  <header class="sticky top-0 z-40 bg-[#0f1626]/90 backdrop-blur-md border-b border-[#1e2c47] px-4 py-3 safe-top-pad">
-    <div class="max-w-3xl mx-auto flex items-center justify-between gap-3">
-      <!-- Brand Logo -->
-      <div class="flex items-center gap-2.5">
-        <div class="w-10 h-10 rounded-xl bg-emerald-500 text-slate-950 flex items-center justify-center font-black shadow-lg shadow-emerald-500/20">
-          <i data-lucide="dumbbell" class="w-5 h-5"></i>
-        </div>
-        <div>
-          <h1 class="text-lg font-black tracking-wider flex items-center gap-1.5 leading-none">
-            GYMTRACK
-          </h1>
-          <p class="text-[11px] text-slate-400 mt-0.5" id="header-today-date">Routine & Progression</p>
-        </div>
-      </div>
+  <header class="sticky top-0 z-40 bg-white border-b-2 border-black safe-top-pad">
+    <div class="w-full flex items-stretch justify-between">
 
-      <!-- Actions & Gmail Auth -->
-      <div class="flex items-center gap-2">
-        <!-- Bouton Connexion Gmail -->
-        <button id="btn-auth-header" onclick="openModal('modal-auth')" class="px-2.5 py-1.5 rounded-xl bg-[#172036] hover:bg-slate-800 text-slate-200 border border-[#1e2c47] text-xs font-bold transition flex items-center gap-1.5 shadow-sm" title="Synchronisation multi-appareils avec Gmail">
-          <svg class="w-3.5 h-3.5" viewBox="0 0 24 24">
-            <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z"/>
-            <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.1-6.72-4.93H1.25v3.15C3.26 21.36 7.34 24 12 24z"/>
-            <path fill="#FBBC05" d="M5.28 14.27c-.25-.72-.38-1.49-.38-2.27s.13-1.55.38-2.27V6.58H1.25C.45 8.18 0 9.98 0 12s.45 3.82 1.25 5.42l4.03-3.15z"/>
-            <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.34 0 3.26 2.64 1.25 6.58l4.03 3.15c.95-2.83 3.6-4.98 6.72-4.98z"/>
-          </svg>
-          <span id="header-auth-label" class="hidden sm:inline">Gmail</span>
+      <!-- Left Stacked Logo Cell (like C40 / CITIES) -->
+      <button onclick="switchMainTab('routine')" class="px-4 sm:px-6 py-3 border-r-2 border-black flex flex-col items-start justify-center leading-none hover:bg-[#00B8F0] transition text-left shrink-0">
+        <span class="font-display text-xl sm:text-2xl font-extrabold tracking-tight text-black">GYM</span>
+        <span class="font-display text-[11px] sm:text-xs font-bold tracking-[0.14em] text-black">TRACK</span>
+      </button>
+
+      <!-- Center Navigation Links -->
+      <nav class="hidden md:flex items-center justify-center gap-7 px-6 flex-1">
+        <button id="nav-tab-routine" onclick="switchMainTab('routine')" class="font-display text-xs font-bold uppercase tracking-wider pb-1 border-b-2 border-black text-black transition">
+          Séance du jour
         </button>
-
-        <!-- Quick Add Buttons -->
-        <button onclick="openModal('modal-add-ai')" class="px-2.5 py-1.5 rounded-xl bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 text-xs font-bold hover:bg-emerald-500/30 transition flex items-center gap-1">
+        <button id="nav-tab-suivi" onclick="switchMainTab('suivi')" class="font-display text-xs font-bold uppercase tracking-wider pb-1 border-b-2 border-transparent text-neutral-600 hover:text-black transition">
+          Suivi &amp; Graphique
+        </button>
+        <button onclick="openModal('modal-add-ai')" class="font-display text-xs font-bold uppercase tracking-wider pb-1 border-b-2 border-transparent text-neutral-600 hover:text-black transition flex items-center gap-1.5">
           <i data-lucide="sparkles" class="w-3.5 h-3.5"></i>
-          <span class="hidden sm:inline">Texte IA</span>
+          <span>Texte IA</span>
         </button>
-        <button onclick="openModal('modal-add-manual')" class="px-2.5 py-1.5 rounded-xl bg-emerald-500 text-slate-950 font-bold text-xs shadow-md shadow-emerald-500/20 hover:opacity-95 transition flex items-center gap-1">
+        <button onclick="openModal('modal-add-manual')" class="font-display text-xs font-bold uppercase tracking-wider pb-1 border-b-2 border-transparent text-neutral-600 hover:text-black transition flex items-center gap-1">
           <i data-lucide="plus" class="w-3.5 h-3.5"></i>
           <span>Ajouter</span>
         </button>
+      </nav>
+
+      <!-- Right Action / Account Cell (like Globe + SUBSCRIBE) -->
+      <div class="flex items-stretch border-l-2 border-black shrink-0">
+        <button onclick="openModal('modal-add-ai')" class="md:hidden px-3 py-3 border-r-2 border-black hover:bg-[#00B8F0] transition flex items-center justify-center" title="Texte IA">
+          <i data-lucide="sparkles" class="w-4 h-4"></i>
+        </button>
+        <button onclick="openModal('modal-add-manual')" class="md:hidden px-3 py-3 border-r-2 border-black bg-[#00B8F0] hover:bg-black hover:text-white transition flex items-center justify-center" title="Ajouter un exercice">
+          <i data-lucide="plus" class="w-4 h-4"></i>
+        </button>
+        <button id="btn-auth-header" onclick="openModal('modal-auth')" class="px-4 sm:px-6 py-3 flex items-center gap-2 hover:bg-black hover:text-white transition font-display text-xs font-bold uppercase tracking-wider">
+          <i data-lucide="globe" class="w-4 h-4 shrink-0"></i>
+          <span id="header-auth-label" class="max-w-[110px] truncate">Compte</span>
+          <i data-lucide="chevron-down" class="w-3.5 h-3.5 shrink-0"></i>
+        </button>
       </div>
+
+    </div>
+
+    <!-- Mobile Sub-Nav Tabs -->
+    <div class="grid grid-cols-2 md:hidden border-t-2 border-black">
+      <button id="mob-tab-routine" onclick="switchMainTab('routine')" class="py-2.5 px-3 border-r-2 border-black font-display text-xs font-bold uppercase tracking-wider bg-black text-white flex items-center justify-center gap-1.5">
+        <i data-lucide="dumbbell" class="w-3.5 h-3.5"></i>
+        <span>Séance</span>
+      </button>
+      <button id="mob-tab-suivi" onclick="switchMainTab('suivi')" class="py-2.5 px-3 font-display text-xs font-bold uppercase tracking-wider bg-white text-black flex items-center justify-center gap-1.5">
+        <i data-lucide="line-chart" class="w-3.5 h-3.5"></i>
+        <span>Suivi &amp; Graphique</span>
+      </button>
     </div>
   </header>
 
   <!-- ========================================== -->
-  <!-- NAVIGATION ENTRE LES ONGLETS               -->
+  <!-- SPLIT EDITORIAL HERO BANNER (C40 STYLE)    -->
   <!-- ========================================== -->
-  <div class="max-w-3xl w-full mx-auto px-4 pt-4">
-    <nav class="flex items-center gap-2 bg-[#0f1626] p-1.5 rounded-2xl border border-[#1e2c47]">
-      <button id="tab-btn-routine" onclick="switchMainTab('routine')" class="flex-1 py-2 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition bg-emerald-500 text-slate-950 shadow-md">
-        <i data-lucide="dumbbell" class="w-4 h-4"></i>
-        <span>Séance du jour</span>
-      </button>
-      <button id="tab-btn-suivi" onclick="switchMainTab('suivi')" class="flex-1 py-2 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition text-slate-400 hover:text-white">
-        <i data-lucide="line-chart" class="w-4 h-4"></i>
-        <span>Suivi & Graphique</span>
-      </button>
-    </nav>
-  </div>
+  <section class="w-full grid grid-cols-1 md:grid-cols-2 border-b-2 border-black">
+    <!-- Left Cyan Panel -->
+    <div class="bg-[#00B8F0] p-6 sm:p-10 md:p-12 md:border-r-2 border-b-2 md:border-b-0 border-black flex flex-col justify-center">
+      <div class="flex items-center gap-2 mb-3">
+        <span id="active-day-badge" class="inline-block px-2.5 py-0.5 bg-black text-white font-display text-[10px] font-bold uppercase tracking-widest">
+          AUJOURD'HUI
+        </span>
+        <span id="header-today-date" class="font-display text-xs font-bold uppercase tracking-wider text-black">
+          Routine &amp; Progression
+        </span>
+      </div>
+
+      <h1 id="selected-day-title" class="font-display text-3xl sm:text-4xl font-extrabold text-black leading-tight tracking-tight mb-4">
+        Séance du jour
+      </h1>
+
+      <p id="selected-day-notes" class="text-sm sm:text-base text-black leading-relaxed max-w-md font-normal">
+        Suivez votre routine hebdomadaire, ajustez vos charges en un geste et visualisez votre progression.
+      </p>
+    </div>
+
+    <!-- Right Blush Illustrated Panel -->
+    <div class="bg-[#E8C3B9] relative overflow-hidden p-6 sm:p-8 flex flex-col items-center justify-center min-h-[210px] sm:min-h-[250px]">
+      <!-- Editorial Flat Vector Illustration (C40 palette) -->
+      <svg viewBox="0 0 420 220" class="w-full max-w-[340px] h-auto" aria-hidden="true">
+        <!-- Bold cobalt circle backdrop -->
+        <circle cx="210" cy="110" r="82" fill="#1D5CE6" stroke="#000000" stroke-width="3"/>
+        <!-- Dynamic green growth arc -->
+        <path d="M135 130 Q175 75 215 95 T285 65" fill="none" stroke="#66D145" stroke-width="14" stroke-linecap="round"/>
+        <path d="M135 130 Q175 75 215 95 T285 65" fill="none" stroke="#000000" stroke-width="2.5" stroke-linecap="round"/>
+        <!-- Sunny yellow plate left -->
+        <rect x="78" y="82" width="24" height="56" fill="#FFD600" stroke="#000000" stroke-width="3"/>
+        <rect x="102" y="68" width="20" height="84" fill="#FF5722" stroke="#000000" stroke-width="3"/>
+        <!-- Barbell bar -->
+        <rect x="64" y="103" width="292" height="14" fill="#FFFFFF" stroke="#000000" stroke-width="3"/>
+        <!-- Right plates -->
+        <rect x="298" y="68" width="20" height="84" fill="#FF5722" stroke="#000000" stroke-width="3"/>
+        <rect x="318" y="82" width="24" height="56" fill="#FFD600" stroke="#000000" stroke-width="3"/>
+        <!-- Cyan accent badge -->
+        <circle cx="285" cy="65" r="14" fill="#00B8F0" stroke="#000000" stroke-width="3"/>
+        <path d="M279 65 L284 70 L292 60" fill="none" stroke="#000000" stroke-width="3" stroke-linecap="square"/>
+        <!-- Coral geometric sparkle -->
+        <polygon points="150,48 154,58 164,62 154,66 150,76 146,66 136,62 146,58" fill="#FFFFFF" stroke="#000000" stroke-width="2"/>
+        <polygon points="274,154 277,161 284,164 277,167 274,174 271,167 264,164 271,161" fill="#FFD600" stroke="#000000" stroke-width="2"/>
+      </svg>
+
+      <!-- Bottom-right Status Tag -->
+      <div class="mt-3 sm:mt-0 sm:absolute sm:bottom-3 sm:right-3 flex items-center gap-2">
+        <span id="save-status-badge" class="hidden save-toast px-2.5 py-1 bg-[#66D145] border-2 border-black font-display text-[10px] font-bold uppercase tracking-wider text-black">
+          Enregistré ✓
+        </span>
+        <span id="storage-status-pill" class="px-2.5 py-1 bg-white border-2 border-black font-display text-[10px] font-bold uppercase tracking-wider text-black">
+          Synchro active
+        </span>
+      </div>
+    </div>
+  </section>
 
   <!-- ========================================== -->
   <!-- MAIN CONTENT CONTAINER                     -->
   <!-- ========================================== -->
-  <main class="flex-1 max-w-3xl w-full mx-auto p-4 space-y-6 pb-20">
+  <main class="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 py-8 space-y-8 pb-20">
 
     <!-- ======================================== -->
     <!-- ONGLET 1 : SÉANCE DU JOUR (ROUTINE)       -->
     <!-- ======================================== -->
-    <div id="view-routine" class="space-y-6">
+    <div id="view-routine" class="space-y-8">
 
-      <!-- 1. WEEKLY DAY SELECTOR (LUN -> DIM) -->
-      <section class="bg-[#0f1626] border border-[#1e2c47] rounded-2xl p-4 sm:p-5 shadow-xl space-y-3">
-        <div class="flex items-center justify-between">
+      <!-- C40-STYLE BORDERED DAY FILTER BAR -->
+      <section class="bg-white border-2 border-black p-4 sm:p-5 c40-shadow">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
           <div class="flex items-center gap-2">
-            <i data-lucide="calendar" class="w-4 h-4 text-emerald-400"></i>
-            <h2 class="text-xs font-bold text-slate-400 uppercase tracking-wider">Jour de la semaine</h2>
+            <span class="font-display text-xs font-extrabold uppercase tracking-widest text-black">
+              JOUR DE LA SEMAINE
+            </span>
           </div>
-          <span id="active-day-badge" class="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
-            AUJOURD'HUI
-          </span>
+          <div class="flex items-center gap-2">
+            <button onclick="openModal('modal-add-ai')" class="c40-btn px-3 py-1.5 text-[11px] flex items-center gap-1.5">
+              <i data-lucide="sparkles" class="w-3.5 h-3.5"></i>
+              <span>Importer IA</span>
+            </button>
+            <button onclick="openAddModalForCurrentDay()" class="c40-btn-cyan px-3 py-1.5 text-[11px] flex items-center gap-1">
+              <i data-lucide="plus" class="w-3.5 h-3.5"></i>
+              <span>Ajouter un exercice</span>
+            </button>
+          </div>
         </div>
 
-        <!-- 7 Days Bar -->
+        <!-- 7 Sharp Day Cells -->
         <div class="grid grid-cols-7 gap-1.5 sm:gap-2" id="week-pills-bar">
-          <!-- Generated via JavaScript (Lun, Mar, Mer, Jeu, Ven, Sam, Dim) -->
+          <!-- Generated via JavaScript (Lun -> Dim) -->
         </div>
       </section>
 
-      <!-- 2. EXERCISES FOR THE SELECTED DAY -->
+      <!-- EXERCISE CARDS LIST -->
       <section class="space-y-4">
-        <div class="flex items-center justify-between">
-          <div>
-            <h2 class="text-xl font-black text-white" id="selected-day-title">Séance du jour</h2>
-            <p class="text-xs text-slate-400 mt-0.5" id="selected-day-notes"></p>
-          </div>
-          <button onclick="openAddModalForCurrentDay()" class="text-xs font-bold text-emerald-400 hover:underline flex items-center gap-1">
-            <i data-lucide="plus" class="w-3.5 h-3.5"></i> Ajouter à ce jour
-          </button>
-        </div>
-
-        <!-- Exercise Cards List -->
-        <div id="exercises-list-container" class="space-y-3">
+        <div id="exercises-list-container" class="grid grid-cols-1 md:grid-cols-2 gap-4">
           <!-- Rendered dynamically -->
         </div>
       </section>
@@ -152,64 +199,68 @@
     </div>
 
     <!-- ======================================== -->
-    <!-- ONGLET 2 : SUIVI & GRAPHIQUE (NOUVEAU)   -->
+    <!-- ONGLET 2 : SUIVI & GRAPHIQUE             -->
     <!-- ======================================== -->
-    <div id="view-suivi" class="hidden space-y-6">
+    <div id="view-suivi" class="hidden space-y-8">
 
-      <!-- Sélecteur d'exercice -->
-      <section class="bg-[#0f1626] border border-[#1e2c47] rounded-2xl p-4 sm:p-5 shadow-xl space-y-3">
-        <div class="flex items-center justify-between">
-          <div class="flex items-center gap-2">
-            <i data-lucide="target" class="w-4 h-4 text-emerald-400"></i>
-            <h3 class="text-xs font-bold text-slate-400 uppercase tracking-wider">Exercice à analyser</h3>
+      <!-- C40-STYLE BORDERED FILTER BAR FOR CHART -->
+      <section class="bg-white border-2 border-black p-4 sm:p-5 c40-shadow">
+        <div class="flex flex-col md:flex-row md:items-center gap-4">
+          <span class="font-display text-xs font-extrabold uppercase tracking-widest text-black shrink-0">
+            EXERCICE
+          </span>
+
+          <div class="flex-1">
+            <select id="chart-exercise-select" onchange="onExerciseChartSelect(this.value)" class="c40-input w-full px-3 py-2.5 text-sm font-bold text-black bg-white">
+              <!-- Generated dynamically -->
+            </select>
           </div>
-          <span class="text-[11px] text-slate-400" id="chart-exercise-day-badge">Mardi</span>
-        </div>
 
-        <select id="chart-exercise-select" onchange="onExerciseChartSelect(this.value)" class="w-full bg-[#172036] border border-[#1e2c47] rounded-xl px-3 py-2.5 text-sm font-bold text-white focus:outline-none focus:border-emerald-400">
-          <!-- Generated dynamically from user exercises -->
-        </select>
+          <div class="flex items-stretch border-2 border-black shrink-0">
+            <div class="px-4 py-2 border-r-2 border-black bg-[#00B8F0]">
+              <span class="block font-display text-[10px] font-bold uppercase tracking-wider text-black">Actuelle</span>
+              <span class="font-display text-base font-extrabold text-black" id="chart-stat-current">0 kg</span>
+            </div>
+            <div class="px-4 py-2 bg-white">
+              <span class="block font-display text-[10px] font-bold uppercase tracking-wider text-neutral-600">Évolution</span>
+              <span class="font-display text-base font-extrabold text-black" id="chart-stat-diff">0.0 kg</span>
+            </div>
+          </div>
+        </div>
       </section>
 
-      <!-- LE GRAPHIQUE DE PROGRESSION -->
-      <section class="bg-[#0f1626] border border-[#1e2c47] rounded-2xl p-4 sm:p-5 shadow-xl space-y-4">
-        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-[#1e2c47] pb-3">
+      <!-- CHART CARD -->
+      <section class="bg-white border-2 border-black p-5 sm:p-6 c40-shadow space-y-4">
+        <div class="flex items-center justify-between border-b-2 border-black pb-3">
           <div>
-            <h3 class="text-base font-black text-white flex items-center gap-2">
-              <i data-lucide="trending-up" class="w-4 h-4 text-emerald-400"></i>
-              <span id="chart-exercise-display-name">Développé couché</span>
-            </h3>
-            <p class="text-xs text-slate-400 mt-0.5">Évolution de la charge de travail (kg) au fil du temps</p>
+            <h2 class="font-display text-xl font-extrabold text-black" id="chart-exercise-display-name">
+              Développé couché
+            </h2>
+            <p class="text-xs text-neutral-600 mt-0.5">
+              Évolution de la charge de travail (kg) au fil des séances
+            </p>
           </div>
-          
-          <div class="flex items-center gap-3 bg-[#172036] px-3 py-1.5 rounded-xl border border-[#1e2c47]">
-            <div class="text-right">
-              <span class="text-[10px] uppercase font-bold text-slate-500 block">Progression</span>
-              <span class="text-sm font-black text-emerald-400" id="chart-stat-diff">+0.0 kg</span>
-            </div>
-            <div class="text-right border-l border-[#1e2c47] pl-3">
-              <span class="text-[10px] uppercase font-bold text-slate-500 block">Actuelle</span>
-              <span class="text-sm font-black text-white" id="chart-stat-current">0 kg</span>
-            </div>
-          </div>
+          <span id="chart-exercise-day-badge" class="px-2.5 py-1 bg-black text-white font-display text-[10px] font-bold uppercase tracking-widest">
+            MARDI
+          </span>
         </div>
 
-        <!-- Canvas du Graphique -->
         <div class="relative w-full h-64 sm:h-80">
           <canvas id="progress-chart"></canvas>
         </div>
       </section>
 
-      <!-- Récapitulatif global des exercices -->
-      <section class="bg-[#0f1626] border border-[#1e2c47] rounded-2xl p-4 sm:p-5 shadow-xl space-y-3">
-        <div class="flex items-center justify-between border-b border-[#1e2c47] pb-3">
-          <div class="flex items-center gap-2">
-            <i data-lucide="list" class="w-4 h-4 text-emerald-400"></i>
-            <h3 class="text-sm font-black text-white">Toutes vos charges enregistrées</h3>
-          </div>
-          <span class="text-xs font-bold text-slate-400" id="total-exercises-count">0 exercices</span>
+      <!-- ALL EXERCISES SUMMARY TABLE -->
+      <section class="bg-white border-2 border-black p-5 sm:p-6 space-y-4">
+        <div class="flex items-center justify-between border-b-2 border-black pb-3">
+          <h3 class="font-display text-sm font-extrabold uppercase tracking-wider text-black">
+            Toutes vos charges enregistrées
+          </h3>
+          <span class="font-display text-xs font-bold uppercase px-2 py-0.5 bg-[#FFD600] border border-black text-black" id="total-exercises-count">
+            0 exercices
+          </span>
         </div>
-        
+
         <div id="progression-summary-container" class="space-y-2">
           <!-- Rendered dynamically -->
         </div>
@@ -220,98 +271,94 @@
   </main>
 
   <!-- ========================================== -->
-  <!-- MODAL: CONNEXION GMAIL & SYNCHRONISATION   -->
+  <!-- MODAL: COMPTE GMAIL & SYNCHRONISATION      -->
   <!-- ========================================== -->
-  <div id="modal-auth" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 modal-backdrop">
-    <div class="bg-[#0f1626] border border-[#1e2c47] rounded-2xl max-w-sm w-full p-5 shadow-2xl space-y-4">
-      <div class="flex items-center justify-between">
+  <div id="modal-auth" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 modal-backdrop">
+    <div class="bg-white border-2 border-black c40-shadow-lg max-w-sm w-full overflow-hidden">
+      <div class="bg-[#00B8F0] border-b-2 border-black px-5 py-3.5 flex items-center justify-between">
         <div class="flex items-center gap-2">
-          <svg class="w-5 h-5" viewBox="0 0 24 24">
-            <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z"/>
-            <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.1-6.72-4.93H1.25v3.15C3.26 21.36 7.34 24 12 24z"/>
-            <path fill="#FBBC05" d="M5.28 14.27c-.25-.72-.38-1.49-.38-2.27s.13-1.55.38-2.27V6.58H1.25C.45 8.18 0 9.98 0 12s.45 3.82 1.25 5.42l4.03-3.15z"/>
-            <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.34 0 3.26 2.64 1.25 6.58l4.03 3.15c.95-2.83 3.6-4.98 6.72-4.98z"/>
-          </svg>
-          <h3 class="font-black text-white text-base">Connexion Gmail</h3>
+          <i data-lucide="shield-check" class="w-5 h-5 text-black"></i>
+          <h3 class="font-display font-extrabold text-black text-sm uppercase tracking-wider">Compte &amp; Synchro</h3>
         </div>
-        <button onclick="closeModal('modal-auth')" class="text-slate-400 hover:text-white">
-          <i data-lucide="x" class="w-5 h-5"></i>
+        <button onclick="closeModal('modal-auth')" class="w-7 h-7 border-2 border-black bg-white hover:bg-black hover:text-white flex items-center justify-center transition">
+          <i data-lucide="x" class="w-4 h-4"></i>
         </button>
       </div>
 
-      <p class="text-xs text-slate-400">
-        Connectez-vous avec votre adresse Gmail pour synchroniser votre routine et vos charges en temps réel sur tous vos appareils (PC, iPhone, Android).
-      </p>
-
-      <!-- État Connecté -->
-      <div id="auth-state-connected" class="hidden space-y-3 bg-[#172036] p-3 rounded-xl border border-[#1e2c47]">
-        <div class="flex items-center gap-3">
-          <div class="w-9 h-9 rounded-full bg-emerald-500 text-slate-950 font-black flex items-center justify-center text-sm" id="auth-connected-avatar">
-            G
-          </div>
-          <div class="overflow-hidden">
-            <span class="text-[10px] text-emerald-400 font-bold uppercase tracking-wider block flex items-center gap-1">
-              <i data-lucide="shield-check" class="w-3 h-3"></i> Compte protégé & synchronisé
-            </span>
-            <span class="text-xs font-bold text-white truncate block" id="auth-connected-email">user@gmail.com</span>
-          </div>
-        </div>
-        <button onclick="logoutUser()" class="w-full py-2 rounded-xl bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/20 text-xs font-bold transition">
-          Se déconnecter
-        </button>
-      </div>
-
-      <!-- État Non Connecté (Sécurisé) -->
-      <div id="auth-state-disconnected" class="space-y-3">
-        <div>
-          <label class="block text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-1">Votre adresse Gmail</label>
-          <input type="email" id="input-auth-email" placeholder="ex: monnom@gmail.com" class="w-full bg-[#172036] border border-[#1e2c47] rounded-xl px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-emerald-400">
-        </div>
-
-        <div>
-          <label class="block text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-1">Mot de passe ou Code secret (PIN)</label>
-          <input type="password" id="input-auth-password" placeholder="Votre code secret pour protéger vos données" class="w-full bg-[#172036] border border-[#1e2c47] rounded-xl px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-emerald-400">
-        </div>
-
-        <div class="flex gap-2 pt-1">
-          <button onclick="loginUser()" class="flex-1 py-2.5 rounded-xl bg-emerald-500 text-slate-950 font-bold text-xs shadow-md shadow-emerald-500/20 hover:opacity-95 transition flex items-center justify-center gap-1.5">
-            <i data-lucide="log-in" class="w-3.5 h-3.5"></i>
-            <span>Se connecter</span>
-          </button>
-          <button onclick="registerUser()" class="flex-1 py-2.5 rounded-xl bg-[#172036] border border-[#1e2c47] text-emerald-400 hover:bg-emerald-500/10 font-bold text-xs transition flex items-center justify-center gap-1.5">
-            <i data-lucide="shield-check" class="w-3.5 h-3.5"></i>
-            <span>Créer compte</span>
-          </button>
-        </div>
-
-        <p class="text-[10px] text-slate-500 text-center">
-          🔒 Vos séances sont protégées : personne d'autre ne peut accéder à votre programme sans votre mot de passe.
+      <div class="p-5 space-y-4">
+        <p class="text-xs text-neutral-700 leading-relaxed">
+          Connectez-vous avec votre adresse Gmail et un mot de passe pour protéger et retrouver votre routine sur tous vos appareils.
         </p>
-      </div>
 
+        <!-- Storage Warning Banner (shown only if Vercel has no Postgres connected yet) -->
+        <div id="ephemeral-db-warning" class="hidden p-3 bg-[#FFD600] border-2 border-black text-[11px] text-black leading-snug space-y-1">
+          <p class="font-display font-bold uppercase">Mode Sauvegarde Locale Active</p>
+          <p>Vos poids sont sauvegardés sur cet appareil. Pour synchroniser entre PC et téléphone sur Vercel, ajoutez une base gratuite <strong>Neon Postgres</strong> dans Vercel → Storage.</p>
+        </div>
+
+        <!-- État Connecté -->
+        <div id="auth-state-connected" class="hidden space-y-3 bg-[#F5F5F5] p-3.5 border-2 border-black">
+          <div class="flex items-center gap-3">
+            <div class="w-10 h-10 bg-[#00B8F0] border-2 border-black text-black font-display font-extrabold flex items-center justify-center text-sm shrink-0" id="auth-connected-avatar">
+              G
+            </div>
+            <div class="overflow-hidden">
+              <span class="font-display text-[10px] font-bold uppercase tracking-wider text-black bg-[#66D145] px-1.5 py-0.5 border border-black inline-block mb-1">
+                Connecté
+              </span>
+              <span class="text-xs font-bold text-black truncate block" id="auth-connected-email">user@gmail.com</span>
+            </div>
+          </div>
+          <button onclick="logoutUser()" class="c40-btn w-full py-2 text-xs">
+            Se déconnecter
+          </button>
+        </div>
+
+        <!-- État Non Connecté -->
+        <div id="auth-state-disconnected" class="space-y-3">
+          <div>
+            <label class="block font-display text-[11px] font-bold uppercase tracking-wider text-black mb-1">Adresse Gmail</label>
+            <input type="email" id="input-auth-email" placeholder="monnom@gmail.com" class="c40-input w-full px-3 py-2 text-xs">
+          </div>
+
+          <div>
+            <label class="block font-display text-[11px] font-bold uppercase tracking-wider text-black mb-1">Mot de passe / Code secret</label>
+            <input type="password" id="input-auth-password" placeholder="Minimum 4 caractères" class="c40-input w-full px-3 py-2 text-xs">
+          </div>
+
+          <div class="grid grid-cols-2 gap-2 pt-1">
+            <button onclick="loginUser()" class="c40-btn-black py-2.5 text-xs">
+              Se connecter
+            </button>
+            <button onclick="registerUser()" class="c40-btn-cyan py-2.5 text-xs">
+              Créer compte
+            </button>
+          </div>
+        </div>
+      </div>
     </div>
   </div>
 
   <!-- ========================================== -->
   <!-- MODAL: AJOUT PAR TEXTE / IA GROQ           -->
   <!-- ========================================== -->
-  <div id="modal-add-ai" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 modal-backdrop">
-    <div class="bg-[#0f1626] border border-[#1e2c47] rounded-2xl max-w-lg w-full p-5 shadow-2xl space-y-4">
-      <div class="flex items-center justify-between">
+  <div id="modal-add-ai" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 modal-backdrop">
+    <div class="bg-white border-2 border-black c40-shadow-lg max-w-lg w-full overflow-hidden">
+      <div class="bg-[#00B8F0] border-b-2 border-black px-5 py-3.5 flex items-center justify-between">
         <div class="flex items-center gap-2">
-          <i data-lucide="sparkles" class="w-5 h-5 text-emerald-400"></i>
-          <h3 class="font-black text-white text-base">Importer votre routine par Texte (IA)</h3>
+          <i data-lucide="sparkles" class="w-5 h-5 text-black"></i>
+          <h3 class="font-display font-extrabold text-black text-sm uppercase tracking-wider">Importer par Texte (IA)</h3>
         </div>
-        <button onclick="closeModal('modal-add-ai')" class="text-slate-400 hover:text-white">
-          <i data-lucide="x" class="w-5 h-5"></i>
+        <button onclick="closeModal('modal-add-ai')" class="w-7 h-7 border-2 border-black bg-white hover:bg-black hover:text-white flex items-center justify-center transition">
+          <i data-lucide="x" class="w-4 h-4"></i>
         </button>
       </div>
 
-      <p class="text-xs text-slate-400">
-        Collez votre planning ou vos exercices. L'IA va automatiquement les classer dans les bons jours de la semaine (Lundi au Dimanche) avec les séries, reps et poids.
-      </p>
+      <div class="p-5 space-y-4">
+        <p class="text-xs text-neutral-700">
+          Collez votre planning ou vos exercices. L'IA les classe automatiquement du Lundi au Dimanche avec séries, répétitions et poids.
+        </p>
 
-      <div class="space-y-2">
         <textarea id="ai-text-input" rows="7" placeholder="Exemple :
 Lundi : Repos
 Mardi : Pectoraux
@@ -319,17 +366,17 @@ Mardi : Pectoraux
 - Écartés haltères 3x12 14kg
 Mercredi : Dos & Biceps
 - Tractions 4x8 0kg
-- Rowing barre 4x10 60kg..." class="w-full bg-[#172036] border border-[#1e2c47] rounded-xl p-3 text-xs text-white placeholder:text-slate-500 font-mono focus:outline-none focus:border-emerald-400 resize-y"></textarea>
-      </div>
+- Rowing barre 4x10 60kg..." class="c40-input w-full p-3 text-xs font-mono resize-y"></textarea>
 
-      <div class="flex gap-2">
-        <button id="btn-parse-ai" onclick="submitAIImport()" class="flex-1 py-2.5 rounded-xl bg-emerald-500 text-slate-950 font-bold text-xs shadow-md shadow-emerald-500/20 hover:opacity-95 transition flex items-center justify-center gap-1.5">
-          <i data-lucide="cpu" class="w-4 h-4"></i>
-          <span id="btn-parse-text">Classer avec l'IA</span>
-        </button>
-        <button onclick="closeModal('modal-add-ai')" class="px-4 py-2.5 rounded-xl bg-[#172036] border border-[#1e2c47] text-slate-400 text-xs font-bold hover:text-white">
-          Annuler
-        </button>
+        <div class="flex gap-2">
+          <button id="btn-parse-ai" onclick="submitAIImport()" class="c40-btn-cyan flex-1 py-2.5 text-xs flex items-center justify-center gap-1.5">
+            <i data-lucide="cpu" class="w-4 h-4"></i>
+            <span id="btn-parse-text">Classer avec l'IA</span>
+          </button>
+          <button onclick="closeModal('modal-add-ai')" class="c40-btn px-4 py-2.5 text-xs">
+            Annuler
+          </button>
+        </div>
       </div>
     </div>
   </div>
@@ -337,23 +384,22 @@ Mercredi : Dos & Biceps
   <!-- ========================================== -->
   <!-- MODAL: AJOUT MANUEL D'EXERCICE             -->
   <!-- ========================================== -->
-  <div id="modal-add-manual" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 modal-backdrop">
-    <div class="bg-[#0f1626] border border-[#1e2c47] rounded-2xl max-w-sm w-full p-5 shadow-2xl space-y-4">
-      <div class="flex items-center justify-between">
+  <div id="modal-add-manual" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 modal-backdrop">
+    <div class="bg-white border-2 border-black c40-shadow-lg max-w-sm w-full overflow-hidden">
+      <div class="bg-[#00B8F0] border-b-2 border-black px-5 py-3.5 flex items-center justify-between">
         <div class="flex items-center gap-2">
-          <i data-lucide="plus-circle" class="w-5 h-5 text-emerald-400"></i>
-          <h3 class="font-black text-white text-base">Ajouter un exercice</h3>
+          <i data-lucide="plus" class="w-5 h-5 text-black"></i>
+          <h3 class="font-display font-extrabold text-black text-sm uppercase tracking-wider">Ajouter un exercice</h3>
         </div>
-        <button onclick="closeModal('modal-add-manual')" class="text-slate-400 hover:text-white">
-          <i data-lucide="x" class="w-5 h-5"></i>
+        <button onclick="closeModal('modal-add-manual')" class="w-7 h-7 border-2 border-black bg-white hover:bg-black hover:text-white flex items-center justify-center transition">
+          <i data-lucide="x" class="w-4 h-4"></i>
         </button>
       </div>
 
-      <div class="space-y-3">
-        <!-- Day Select -->
+      <div class="p-5 space-y-3">
         <div>
-          <label class="block text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-1">Jour de la routine</label>
-          <select id="input-manual-day" class="w-full bg-[#172036] border border-[#1e2c47] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-400">
+          <label class="block font-display text-[11px] font-bold uppercase tracking-wider text-black mb-1">Jour de la routine</label>
+          <select id="input-manual-day" class="c40-input w-full px-3 py-2 text-xs font-bold">
             <option value="lundi">Lundi</option>
             <option value="mardi">Mardi</option>
             <option value="mercredi">Mercredi</option>
@@ -364,38 +410,35 @@ Mercredi : Dos & Biceps
           </select>
         </div>
 
-        <!-- Exercise Name -->
         <div>
-          <label class="block text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-1">Nom de l'exercice</label>
-          <input type="text" id="input-manual-name" placeholder="Ex: Développé couché, Squat..." class="w-full bg-[#172036] border border-[#1e2c47] rounded-xl px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-emerald-400">
+          <label class="block font-display text-[11px] font-bold uppercase tracking-wider text-black mb-1">Nom de l'exercice</label>
+          <input type="text" id="input-manual-name" placeholder="Ex: Développé couché, Squat..." class="c40-input w-full px-3 py-2 text-xs">
         </div>
 
-        <!-- Sets & Reps -->
         <div class="grid grid-cols-2 gap-2">
           <div>
-            <label class="block text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-1">Séries</label>
-            <input type="number" id="input-manual-sets" value="4" min="1" max="15" class="w-full bg-[#172036] border border-[#1e2c47] rounded-xl px-3 py-2 text-xs text-white text-center font-bold focus:outline-none focus:border-emerald-400">
+            <label class="block font-display text-[11px] font-bold uppercase tracking-wider text-black mb-1">Séries</label>
+            <input type="number" id="input-manual-sets" value="4" min="1" max="15" class="c40-input w-full px-3 py-2 text-xs text-center font-bold">
           </div>
           <div>
-            <label class="block text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-1">Répétitions</label>
-            <input type="text" id="input-manual-reps" value="8-10" class="w-full bg-[#172036] border border-[#1e2c47] rounded-xl px-3 py-2 text-xs text-white text-center font-bold focus:outline-none focus:border-emerald-400">
+            <label class="block font-display text-[11px] font-bold uppercase tracking-wider text-black mb-1">Répétitions</label>
+            <input type="text" id="input-manual-reps" value="8-10" class="c40-input w-full px-3 py-2 text-xs text-center font-bold">
           </div>
         </div>
 
-        <!-- Weight -->
         <div>
-          <label class="block text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-1">Charge initiale (kg)</label>
-          <input type="number" step="0.5" id="input-manual-weight" value="60" class="w-full bg-[#172036] border border-[#1e2c47] rounded-xl px-3 py-2 text-xs text-white text-center font-black focus:outline-none focus:border-emerald-400 font-mono">
+          <label class="block font-display text-[11px] font-bold uppercase tracking-wider text-black mb-1">Charge initiale (kg)</label>
+          <input type="number" step="0.5" id="input-manual-weight" value="60" class="c40-input w-full px-3 py-2 text-xs text-center font-extrabold font-mono">
         </div>
-      </div>
 
-      <div class="flex gap-2 pt-1">
-        <button onclick="submitManualExercise()" class="flex-1 py-2.5 rounded-xl bg-emerald-500 text-slate-950 font-bold text-xs shadow-md shadow-emerald-500/20 hover:opacity-95 transition">
-          Ajouter l'exercice
-        </button>
-        <button onclick="closeModal('modal-add-manual')" class="px-4 py-2.5 rounded-xl bg-[#172036] border border-[#1e2c47] text-slate-400 text-xs font-bold hover:text-white">
-          Annuler
-        </button>
+        <div class="flex gap-2 pt-2">
+          <button onclick="submitManualExercise()" class="c40-btn-black flex-1 py-2.5 text-xs">
+            Ajouter
+          </button>
+          <button onclick="closeModal('modal-add-manual')" class="c40-btn px-4 py-2.5 text-xs">
+            Annuler
+          </button>
+        </div>
       </div>
     </div>
   </div>

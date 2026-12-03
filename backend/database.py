@@ -1,22 +1,119 @@
 import sqlite3
+import ssl
 import json
 import uuid
 import hashlib
 import secrets
+from urllib.parse import urlparse, parse_qs, unquote
 from datetime import datetime
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, Tuple
 from backend import config
 
-def get_connection():
-    conn = sqlite3.connect(config.DB_PATH)
+try:
+    import pg8000.dbapi as pg8000_dbapi
+except ImportError:
+    pg8000_dbapi = None
+
+_ACTIVE_STORAGE_MODE = config.STORAGE_MODE
+
+
+class _DBWrapper:
+    """Thin DB-API wrapper unifying SQLite (?) and PostgreSQL (%s) queries."""
+
+    def __init__(self, conn, is_postgres: bool):
+        self.conn = conn
+        self.is_postgres = is_postgres
+        self.cursor = conn.cursor()
+
+    def _adapt_sql(self, sql: str) -> str:
+        if self.is_postgres:
+            return sql.replace("?", "%s")
+        return sql
+
+    def execute(self, sql: str, params: Tuple = ()):
+        adapted = self._adapt_sql(sql)
+        self.cursor.execute(adapted, params)
+        return self.cursor
+
+    def fetchone_dict(self) -> Optional[Dict[str, Any]]:
+        row = self.cursor.fetchone()
+        if row is None:
+            return None
+        if self.is_postgres:
+            cols = [desc[0] for desc in self.cursor.description]
+            return dict(zip(cols, row))
+        return dict(row)
+
+    def fetchall_dict(self) -> List[Dict[str, Any]]:
+        rows = self.cursor.fetchall()
+        if not rows:
+            return []
+        if self.is_postgres:
+            cols = [desc[0] for desc in self.cursor.description]
+            return [dict(zip(cols, r)) for r in rows]
+        return [dict(r) for r in rows]
+
+    def commit(self):
+        self.conn.commit()
+
+    def close(self):
+        try:
+            self.cursor.close()
+        except Exception:
+            pass
+        try:
+            self.conn.close()
+        except Exception:
+            pass
+
+
+def _connect_postgres(database_url: str):
+    parsed = urlparse(database_url)
+    qs = parse_qs(parsed.query)
+    sslmode = (qs.get("sslmode", ["require"])[0] or "require").lower()
+
+    ssl_context = None
+    if sslmode != "disable":
+        ssl_context = ssl.create_default_context()
+        ssl_context.check_hostname = False
+        ssl_context.verify_mode = ssl.CERT_NONE
+
+    return pg8000_dbapi.connect(
+        user=unquote(parsed.username or ""),
+        password=unquote(parsed.password or ""),
+        host=parsed.hostname or "localhost",
+        port=parsed.port or 5432,
+        database=(parsed.path or "").lstrip("/") or "postgres",
+        ssl_context=ssl_context,
+        timeout=10,
+    )
+
+
+def get_db() -> _DBWrapper:
+    global _ACTIVE_STORAGE_MODE
+    if config.DATABASE_URL and pg8000_dbapi is not None:
+        try:
+            conn = _connect_postgres(config.DATABASE_URL)
+            _ACTIVE_STORAGE_MODE = "postgres"
+            return _DBWrapper(conn, is_postgres=True)
+        except Exception as e:
+            print(f"[Database] PostgreSQL connection failed, falling back to SQLite: {e}")
+
+    _ACTIVE_STORAGE_MODE = "ephemeral" if config.IS_VERCEL else "sqlite_local"
+    conn = sqlite3.connect(config.DB_PATH, check_same_thread=False)
     conn.row_factory = sqlite3.Row
-    return conn
+    return _DBWrapper(conn, is_postgres=False)
+
+
+def get_storage_mode() -> str:
+    return _ACTIVE_STORAGE_MODE
+
 
 DEFAULT_ROUTINE = {
     "lundi": {
         "title": "Lundi — Repos + Jeûne",
         "is_rest": True,
-        "notes": "🌙 Pas de musculation. Récupération & hydratation.",
+        "notes": "Pas de musculation. Récupération & hydratation.",
         "exercises": []
     },
     "mardi": {
@@ -54,7 +151,7 @@ DEFAULT_ROUTINE = {
     "jeudi": {
         "title": "Jeudi — Repos + Jeûne",
         "is_rest": True,
-        "notes": "🌙 Récupération complète. Pas de musculation. 5g créatine au repas.",
+        "notes": "Récupération complète. Pas de musculation. 5g créatine au repas.",
         "exercises": []
     },
     "vendredi": {
@@ -71,7 +168,7 @@ DEFAULT_ROUTINE = {
         ]
     },
     "samedi": {
-        "title": "Samedi — Upper + Spécial Bras 🔥",
+        "title": "Samedi — Upper + Spécial Bras",
         "is_rest": False,
         "notes": "12h — Grosse séance bras de la semaine",
         "exercises": [
@@ -111,199 +208,214 @@ def hash_password(password: str, salt: Optional[str] = None) -> tuple:
     derived = hashlib.sha256((salt + password).encode('utf-8')).hexdigest()
     return derived, salt
 
+
 def verify_password(password: str, password_hash: str, salt: str) -> bool:
     derived, _ = hash_password(password, salt)
     return secrets.compare_digest(derived, password_hash)
 
+
 # --- DB Initialization ---
 
 def init_db():
-    conn = get_connection()
-    cursor = conn.cursor()
+    db = get_db()
+    try:
+        db.execute("""
+        CREATE TABLE IF NOT EXISTS user_settings (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL
+        );
+        """)
 
-    cursor.execute("""
-    CREATE TABLE IF NOT EXISTS user_settings (
-        key TEXT PRIMARY KEY,
-        value TEXT NOT NULL
-    );
-    """)
+        db.execute("""
+        CREATE TABLE IF NOT EXISTS weight_history (
+            id TEXT PRIMARY KEY,
+            exercise_name TEXT NOT NULL,
+            day_key TEXT NOT NULL,
+            weight DOUBLE PRECISION NOT NULL,
+            recorded_at TEXT NOT NULL,
+            user_email TEXT DEFAULT ''
+        );
+        """)
 
-    cursor.execute("""
-    CREATE TABLE IF NOT EXISTS weight_history (
-        id TEXT PRIMARY KEY,
-        exercise_name TEXT NOT NULL,
-        day_key TEXT NOT NULL,
-        weight REAL NOT NULL,
-        recorded_at TEXT NOT NULL,
-        user_email TEXT DEFAULT ''
-    );
-    """)
+        db.execute("""
+        CREATE TABLE IF NOT EXISTS users (
+            id TEXT PRIMARY KEY,
+            email TEXT UNIQUE NOT NULL,
+            password_hash TEXT,
+            salt TEXT,
+            google_id TEXT,
+            created_at TEXT NOT NULL
+        );
+        """)
 
-    cursor.execute("""
-    CREATE TABLE IF NOT EXISTS users (
-        id TEXT PRIMARY KEY,
-        email TEXT UNIQUE NOT NULL,
-        password_hash TEXT,
-        salt TEXT,
-        google_id TEXT,
-        created_at TEXT NOT NULL
-    );
-    """)
+        db.execute("""
+        CREATE TABLE IF NOT EXISTS sessions (
+            token TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            email TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        """)
 
-    cursor.execute("""
-    CREATE TABLE IF NOT EXISTS sessions (
-        token TEXT PRIMARY KEY,
-        user_id TEXT NOT NULL,
-        email TEXT NOT NULL,
-        created_at TEXT NOT NULL
-    );
-    """)
+        # SQLite soft migration for older DBs missing user_email
+        if not db.is_postgres:
+            db.execute("PRAGMA table_info(weight_history)")
+            cols = [col["name"] for col in db.fetchall_dict()]
+            if "user_email" not in cols:
+                db.execute("ALTER TABLE weight_history ADD COLUMN user_email TEXT DEFAULT ''")
 
-    # Migration douce si colonnes absentes
-    cursor.execute("PRAGMA table_info(weight_history)")
-    cols = [col[1] for col in cursor.fetchall()]
-    if "user_email" not in cols:
-        cursor.execute("ALTER TABLE weight_history ADD COLUMN user_email TEXT DEFAULT ''")
+        db.commit()
 
-    conn.commit()
+        # Seed default routine if missing
+        db.execute("SELECT value FROM user_settings WHERE key = ?", ("user_routine",))
+        row = db.fetchone_dict()
+        if not row:
+            db.execute(
+                "INSERT INTO user_settings (key, value) VALUES (?, ?)",
+                ("user_routine", json.dumps(DEFAULT_ROUTINE)),
+            )
+            db.commit()
+    finally:
+        db.close()
 
-    # Initialiser la routine par défaut si absente
-    cursor.execute("SELECT value FROM user_settings WHERE key = 'user_routine'")
-    row = cursor.fetchone()
-    if not row:
-        cursor.execute("INSERT INTO user_settings (key, value) VALUES ('user_routine', ?)", (json.dumps(DEFAULT_ROUTINE),))
-        conn.commit()
-
-    conn.close()
 
 # --- User & Session Operations ---
 
 def create_user(email: str, password: Optional[str] = None, google_id: Optional[str] = None) -> Dict[str, Any]:
     clean_email = email.strip().lower()
-    conn = get_connection()
-    cursor = conn.cursor()
+    db = get_db()
+    try:
+        db.execute("SELECT id FROM users WHERE email = ?", (clean_email,))
+        if db.fetchone_dict():
+            raise ValueError("Un compte existe déjà avec cette adresse.")
 
-    cursor.execute("SELECT * FROM users WHERE email = ?", (clean_email,))
-    existing = cursor.fetchone()
-    if existing:
-        conn.close()
-        raise ValueError("Un compte existe déjà avec cette adresse.")
+        user_id = str(uuid.uuid4())
+        pw_hash, salt = (None, None)
+        if password:
+            pw_hash, salt = hash_password(password)
 
-    user_id = str(uuid.uuid4())
-    pw_hash, salt = (None, None)
-    if password:
-        pw_hash, salt = hash_password(password)
+        db.execute(
+            """
+            INSERT INTO users (id, email, password_hash, salt, google_id, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (user_id, clean_email, pw_hash, salt, google_id, datetime.now().isoformat()),
+        )
+        db.commit()
+    finally:
+        db.close()
 
-    cursor.execute("""
-        INSERT INTO users (id, email, password_hash, salt, google_id, created_at)
-        VALUES (?, ?, ?, ?, ?, ?)
-    """, (user_id, clean_email, pw_hash, salt, google_id, datetime.now().isoformat()))
-    conn.commit()
-    conn.close()
-
-    # Initialiser sa routine si pas encore fait
     get_routine(clean_email)
-
     return {"id": user_id, "email": clean_email}
+
 
 def authenticate_user(email: str, password: str) -> Optional[Dict[str, Any]]:
     clean_email = email.strip().lower()
-    conn = get_connection()
-    cursor = conn.cursor()
-    cursor.execute("SELECT * FROM users WHERE email = ?", (clean_email,))
-    user = cursor.fetchone()
-    conn.close()
+    db = get_db()
+    try:
+        db.execute("SELECT * FROM users WHERE email = ?", (clean_email,))
+        user = db.fetchone_dict()
+    finally:
+        db.close()
 
-    if not user or not user["password_hash"] or not user["salt"]:
+    if not user or not user.get("password_hash") or not user.get("salt"):
         return None
 
     if verify_password(password, user["password_hash"], user["salt"]):
-        return dict(user)
+        return user
     return None
+
 
 def get_or_create_google_user(email: str, google_id: str) -> Dict[str, Any]:
     clean_email = email.strip().lower()
-    conn = get_connection()
-    cursor = conn.cursor()
-    cursor.execute("SELECT * FROM users WHERE email = ?", (clean_email,))
-    user = cursor.fetchone()
+    db = get_db()
+    try:
+        db.execute("SELECT * FROM users WHERE email = ?", (clean_email,))
+        user = db.fetchone_dict()
 
-    if not user:
-        user_id = str(uuid.uuid4())
-        cursor.execute("""
-            INSERT INTO users (id, email, google_id, created_at)
-            VALUES (?, ?, ?, ?)
-        """, (user_id, clean_email, google_id, datetime.now().isoformat()))
-        conn.commit()
-        user_data = {"id": user_id, "email": clean_email, "google_id": google_id}
-    else:
-        user_data = dict(user)
-        if not user["google_id"]:
-            cursor.execute("UPDATE users SET google_id = ? WHERE email = ?", (google_id, clean_email))
-            conn.commit()
+        if not user:
+            user_id = str(uuid.uuid4())
+            db.execute(
+                """
+                INSERT INTO users (id, email, google_id, created_at)
+                VALUES (?, ?, ?, ?)
+                """,
+                (user_id, clean_email, google_id, datetime.now().isoformat()),
+            )
+            db.commit()
+            user_data = {"id": user_id, "email": clean_email, "google_id": google_id}
+        else:
+            user_data = user
+            if not user.get("google_id"):
+                db.execute("UPDATE users SET google_id = ? WHERE email = ?", (google_id, clean_email))
+                db.commit()
+    finally:
+        db.close()
 
-    conn.close()
     get_routine(clean_email)
     return user_data
 
+
 def create_session(user_id: str, email: str) -> str:
     token = secrets.token_hex(32)
-    conn = get_connection()
-    cursor = conn.cursor()
-    cursor.execute("""
-        INSERT INTO sessions (token, user_id, email, created_at)
-        VALUES (?, ?, ?, ?)
-    """, (token, user_id, email.strip().lower(), datetime.now().isoformat()))
-    conn.commit()
-    conn.close()
+    db = get_db()
+    try:
+        db.execute(
+            """
+            INSERT INTO sessions (token, user_id, email, created_at)
+            VALUES (?, ?, ?, ?)
+            """,
+            (token, user_id, email.strip().lower(), datetime.now().isoformat()),
+        )
+        db.commit()
+    finally:
+        db.close()
     return token
+
 
 def verify_session(token: Optional[str]) -> Optional[Dict[str, Any]]:
     if not token:
         return None
-    conn = get_connection()
-    cursor = conn.cursor()
-    cursor.execute("SELECT * FROM sessions WHERE token = ?", (token,))
-    row = cursor.fetchone()
-    conn.close()
-    if row:
-        return dict(row)
-    return None
+    db = get_db()
+    try:
+        db.execute("SELECT * FROM sessions WHERE token = ?", (token,))
+        return db.fetchone_dict()
+    finally:
+        db.close()
+
 
 def delete_session(token: str):
-    conn = get_connection()
-    cursor = conn.cursor()
-    cursor.execute("DELETE FROM sessions WHERE token = ?", (token,))
-    conn.commit()
-    conn.close()
+    db = get_db()
+    try:
+        db.execute("DELETE FROM sessions WHERE token = ?", (token,))
+        db.commit()
+    finally:
+        db.close()
+
 
 def is_email_registered(email: str) -> bool:
     clean_email = email.strip().lower()
-    conn = get_connection()
-    cursor = conn.cursor()
-    cursor.execute("SELECT id FROM users WHERE email = ?", (clean_email,))
-    row = cursor.fetchone()
-    conn.close()
-    return row is not None
+    db = get_db()
+    try:
+        db.execute("SELECT id FROM users WHERE email = ?", (clean_email,))
+        return db.fetchone_dict() is not None
+    finally:
+        db.close()
+
 
 def can_access_user_data(email: Optional[str], token: Optional[str]) -> bool:
-    """
-    Sécurité : Si l'email est enregistré dans la table users, un token valide
-    appartenant à cet email est obligatoire pour accéder aux données.
-    """
     if not email or not email.strip():
-        return True # Mode invité local
+        return True
 
     clean_email = email.strip().lower()
     if not is_email_registered(clean_email):
-        # Email non enregistré : accès autorisé (compatibilité ou première utilisation)
         return True
 
-    # Email protégé par mot de passe / Google
     sess = verify_session(token)
     if sess and sess["email"] == clean_email:
         return True
     return False
+
 
 # --- Routine Operations ---
 
@@ -313,66 +425,93 @@ def get_routine_key(email: Optional[str] = None) -> str:
         return f"user_routine:{clean}"
     return "user_routine"
 
+
 def get_routine(email: Optional[str] = None) -> Dict[str, Any]:
     key = get_routine_key(email)
-    conn = get_connection()
-    cursor = conn.cursor()
-    cursor.execute("SELECT value FROM user_settings WHERE key = ?", (key,))
-    row = cursor.fetchone()
+    db = get_db()
+    try:
+        db.execute("SELECT value FROM user_settings WHERE key = ?", (key,))
+        row = db.fetchone_dict()
 
-    # Si l'utilisateur connecté n'a pas encore de routine propre, initialiser avec la routine par défaut
-    if not row and email and email.strip():
-        cursor.execute("SELECT value FROM user_settings WHERE key = 'user_routine'")
-        default_row = cursor.fetchone()
-        init_val = default_row["value"] if default_row else json.dumps(DEFAULT_ROUTINE)
-        cursor.execute("INSERT INTO user_settings (key, value) VALUES (?, ?)", (key, init_val))
-        conn.commit()
-        conn.close()
-        try:
-            return json.loads(init_val)
-        except Exception:
-            return DEFAULT_ROUTINE
+        if not row and email and email.strip():
+            db.execute("SELECT value FROM user_settings WHERE key = ?", ("user_routine",))
+            default_row = db.fetchone_dict()
+            init_val = default_row["value"] if default_row else json.dumps(DEFAULT_ROUTINE)
+            db.execute("INSERT INTO user_settings (key, value) VALUES (?, ?)", (key, init_val))
+            db.commit()
+            try:
+                return json.loads(init_val)
+            except Exception:
+                return DEFAULT_ROUTINE
 
-    conn.close()
-    if row:
-        try:
-            return json.loads(row["value"])
-        except Exception:
-            pass
+        if row:
+            try:
+                return json.loads(row["value"])
+            except Exception:
+                pass
+    finally:
+        db.close()
     return DEFAULT_ROUTINE
+
 
 def save_routine(routine_data: Dict[str, Any], email: Optional[str] = None) -> Dict[str, Any]:
     key = get_routine_key(email)
-    conn = get_connection()
-    cursor = conn.cursor()
-    cursor.execute("""
-        INSERT INTO user_settings (key, value)
-        VALUES (?, ?)
-        ON CONFLICT(key) DO UPDATE SET value = excluded.value
-    """, (key, json.dumps(routine_data)))
-    conn.commit()
-    conn.close()
+    payload = json.dumps(routine_data)
+    db = get_db()
+    try:
+        db.execute(
+            """
+            INSERT INTO user_settings (key, value)
+            VALUES (?, ?)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value
+            """,
+            (key, payload),
+        )
+        db.commit()
+    finally:
+        db.close()
     return routine_data
 
-def update_exercise_weight(day_key: str, exercise_id: str, new_weight: float, email: Optional[str] = None) -> Dict[str, Any]:
+
+def update_exercise_weight(
+    day_key: str,
+    exercise_id: str,
+    new_weight: float,
+    email: Optional[str] = None,
+    exercise_name: Optional[str] = None,
+) -> Dict[str, Any]:
     """
-    Met à jour la charge de travail.
-    SYNCHRONISE AUTOMATIQUEMENT LA NOUVELLE CHARGE SUR TOUS LES JOURS
-    où apparaît le même exercice dans la routine hebdomadaire !
+    Met à jour la charge de travail et synchronise automatiquement sur tous les jours
+    où apparaît le même exercice dans la routine hebdomadaire.
     """
     routine = get_routine(email)
     day_key = day_key.lower().strip()
     if day_key not in routine:
         return {"error": f"Jour {day_key} introuvable"}
 
-    # Identifier l'exercice cible
     ex_found = None
     target_name = None
     for ex in routine[day_key].get("exercises", []):
-        if str(ex.get("id")) == str(exercise_id) or ex.get("name", "").lower() == exercise_id.lower():
+        if (
+            str(ex.get("id")) == str(exercise_id)
+            or ex.get("name", "").lower() == str(exercise_id).lower()
+            or (exercise_name and ex.get("name", "").strip().lower() == exercise_name.strip().lower())
+        ):
             ex_found = ex
             target_name = ex.get("name", "").strip().lower()
             break
+
+    # If still not found (e.g. cold serverless instance synced from client), match by name across all days
+    if not ex_found and exercise_name:
+        clean_target = exercise_name.strip().lower()
+        for d_k, d_data in routine.items():
+            for ex in d_data.get("exercises", []):
+                if ex.get("name", "").strip().lower() == clean_target:
+                    ex_found = ex
+                    target_name = clean_target
+                    break
+            if ex_found:
+                break
 
     if not ex_found or not target_name:
         return {"error": f"Exercice {exercise_id} introuvable"}
@@ -380,7 +519,6 @@ def update_exercise_weight(day_key: str, exercise_id: str, new_weight: float, em
     new_w = float(new_weight)
     updated_days = []
 
-    # SYNCHRONISATION MULTI-JOURS : mettre à jour sur TOUS les jours de la semaine
     for d_k, d_data in routine.items():
         for e in d_data.get("exercises", []):
             if e.get("name", "").strip().lower() == target_name:
@@ -393,18 +531,30 @@ def update_exercise_weight(day_key: str, exercise_id: str, new_weight: float, em
     save_routine(routine, email)
 
     clean_email = (email or "").strip().lower()
-    conn = get_connection()
-    cursor = conn.cursor()
-    cursor.execute("""
-        INSERT INTO weight_history (id, exercise_name, day_key, weight, recorded_at, user_email)
-        VALUES (?, ?, ?, ?, ?, ?)
-    """, (str(uuid.uuid4()), ex_found["name"], day_key, new_w, datetime.now().isoformat(), clean_email))
-    conn.commit()
-    conn.close()
+    db = get_db()
+    try:
+        db.execute(
+            """
+            INSERT INTO weight_history (id, exercise_name, day_key, weight, recorded_at, user_email)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (str(uuid.uuid4()), ex_found["name"], day_key, new_w, datetime.now().isoformat(), clean_email),
+        )
+        db.commit()
+    finally:
+        db.close()
 
     return {"status": "success", "exercise": ex_found, "synced_days": updated_days}
 
-def add_exercise(day_key: str, name: str, sets: int = 3, reps: str = "10", weight: float = 20.0, email: Optional[str] = None) -> Dict[str, Any]:
+
+def add_exercise(
+    day_key: str,
+    name: str,
+    sets: int = 3,
+    reps: str = "10",
+    weight: float = 20.0,
+    email: Optional[str] = None,
+) -> Dict[str, Any]:
     routine = get_routine(email)
     day_key = day_key.lower().strip()
     if day_key not in routine:
@@ -417,11 +567,12 @@ def add_exercise(day_key: str, name: str, sets: int = 3, reps: str = "10", weigh
         "sets": int(sets),
         "reps": str(reps).strip(),
         "weight": float(weight),
-        "initial_weight": float(weight)
+        "initial_weight": float(weight),
     }
     routine[day_key]["exercises"].append(new_ex)
     save_routine(routine, email)
     return {"status": "success", "exercise": new_ex}
+
 
 def delete_exercise(day_key: str, exercise_id: str, email: Optional[str] = None) -> Dict[str, Any]:
     routine = get_routine(email)
@@ -433,6 +584,7 @@ def delete_exercise(day_key: str, exercise_id: str, email: Optional[str] = None)
         ]
         save_routine(routine, email)
     return {"status": "success"}
+
 
 def get_progress_stats(email: Optional[str] = None) -> Dict[str, Any]:
     routine = get_routine(email)
@@ -452,14 +604,15 @@ def get_progress_stats(email: Optional[str] = None) -> Dict[str, Any]:
                 "exercise": ex.get("name"),
                 "current_weight": w,
                 "initial_weight": init_w,
-                "diff": diff
+                "diff": diff,
             })
 
     return {
         "total_exercises": total_exercises,
         "total_tracked_weight": round(total_tracked_weight, 1),
-        "records": progress_records
+        "records": progress_records,
     }
+
 
 def get_exercise_history(exercise_name: str, email: Optional[str] = None) -> Dict[str, Any]:
     clean_email = (email or "").strip().lower()
@@ -480,49 +633,43 @@ def get_exercise_history(exercise_name: str, email: Optional[str] = None) -> Dic
     current_w = float(ex_info.get("weight", 0)) if ex_info else 0.0
     resolved_name = ex_info.get("name") if ex_info else exercise_name
 
-    conn = get_connection()
-    cursor = conn.cursor()
+    db = get_db()
+    try:
+        if clean_email:
+            db.execute(
+                """
+                SELECT weight, recorded_at
+                FROM weight_history
+                WHERE LOWER(exercise_name) = ? AND (user_email = ? OR user_email = '')
+                ORDER BY recorded_at ASC
+                """,
+                (resolved_name.lower(), clean_email),
+            )
+        else:
+            db.execute(
+                """
+                SELECT weight, recorded_at
+                FROM weight_history
+                WHERE LOWER(exercise_name) = ?
+                ORDER BY recorded_at ASC
+                """,
+                (resolved_name.lower(),),
+            )
+        rows = db.fetchall_dict()
+    finally:
+        db.close()
 
-    if clean_email:
-        cursor.execute("""
-            SELECT weight, recorded_at 
-            FROM weight_history 
-            WHERE LOWER(exercise_name) = ? AND (user_email = ? OR user_email = '')
-            ORDER BY recorded_at ASC
-        """, (resolved_name.lower(), clean_email))
-    else:
-        cursor.execute("""
-            SELECT weight, recorded_at 
-            FROM weight_history 
-            WHERE LOWER(exercise_name) = ?
-            ORDER BY recorded_at ASC
-        """, (resolved_name.lower(),))
-
-    rows = cursor.fetchall()
-    conn.close()
-
-    points = []
-    for r in rows:
-        points.append({
-            "weight": float(r["weight"]),
-            "recorded_at": r["recorded_at"]
-        })
+    points = [
+        {"weight": float(r["weight"]), "recorded_at": r["recorded_at"]}
+        for r in rows
+    ]
 
     if not points:
-        points.append({
-            "weight": init_w,
-            "recorded_at": "Départ"
-        })
+        points.append({"weight": init_w, "recorded_at": "Départ"})
         if current_w != init_w:
-            points.append({
-                "weight": current_w,
-                "recorded_at": "Actuel"
-            })
+            points.append({"weight": current_w, "recorded_at": "Actuel"})
     elif len(points) == 1 and points[0]["weight"] != current_w:
-        points.append({
-            "weight": current_w,
-            "recorded_at": "Actuel"
-        })
+        points.append({"weight": current_w, "recorded_at": "Actuel"})
 
     diff = round(current_w - init_w, 1)
 
@@ -532,5 +679,5 @@ def get_exercise_history(exercise_name: str, email: Optional[str] = None) -> Dic
         "initial_weight": init_w,
         "current_weight": current_w,
         "diff": diff,
-        "history": points
+        "history": points,
     }

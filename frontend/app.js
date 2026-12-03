@@ -1,10 +1,10 @@
 /**
- * GymTrack - Core Application Logic
+ * GymTrack - Core Application Logic (C40 Editorial Edition)
  * 1. Séance du jour selon la routine hebdomadaire (Lundi à Dimanche)
  * 2. Ajout d'exercices manuellement ou par texte (IA Groq)
- * 3. Suivi et ajustement des charges (boutons +/- avec maintien prolongé et synchronisation multi-jours)
- * 4. Authentification sécurisée Gmail (mot de passe / token pour protéger ses séances)
- * 5. Onglet dédié "Suivi & Graphique" avec sélection d'exercice et courbe d'évolution
+ * 3. Suivi et ajustement des charges (+/- maintien, saisie directe, synchro multi-jours, sauvegarde garantie)
+ * 4. Authentification sécurisée Gmail (mot de passe / token)
+ * 5. Onglet dédié "Suivi & Graphique" avec sélection d'exercice et courbe Chart.js
  */
 
 // ==========================================
@@ -29,6 +29,7 @@ function getTodayKey() {
 const state = {
   userEmail: localStorage.getItem('gymtrack_user_email') || '',
   authToken: localStorage.getItem('gymtrack_auth_token') || '',
+  storageMode: 'unknown', // 'postgres' | 'sqlite_local' | 'ephemeral'
   activeTab: 'routine',
   todayKey: getTodayKey(),
   selectedDay: getTodayKey(),
@@ -36,11 +37,95 @@ const state = {
   progressStats: null,
   selectedChartExercise: '',
   chartInstance: null,
-  syncDebounceTimers: {}
+  syncDebounceTimers: {},
+  saveBadgeTimeout: null
 };
 
 // ==========================================
-// 2. RETOUR SONORE (Web Audio API)
+// 2. CACHE LOCAL & HISTORIQUE LOCAL
+// ==========================================
+
+function getRoutineCacheKey() {
+  return state.userEmail ? `gymtrack_routine_${state.userEmail}` : 'gymtrack_routine';
+}
+
+function getHistoryCacheKey() {
+  return state.userEmail ? `gymtrack_history_${state.userEmail}` : 'gymtrack_history';
+}
+
+function saveRoutineToLocalCache(routine) {
+  try {
+    localStorage.setItem(getRoutineCacheKey(), JSON.stringify(routine));
+    localStorage.setItem(`${getRoutineCacheKey()}_dirty`, '1');
+  } catch (_) {}
+}
+
+function loadRoutineFromLocalCache() {
+  try {
+    const raw = localStorage.getItem(getRoutineCacheKey());
+    if (raw) return JSON.parse(raw);
+  } catch (_) {}
+  return null;
+}
+
+function appendLocalWeightHistory(exerciseName, weight) {
+  try {
+    const key = getHistoryCacheKey();
+    const map = JSON.parse(localStorage.getItem(key) || '{}');
+    const norm = exerciseName.trim().toLowerCase();
+    if (!map[norm]) map[norm] = [];
+    map[norm].push({
+      weight: parseFloat(weight),
+      recorded_at: new Date().toISOString()
+    });
+    // Keep last 60 points per exercise
+    if (map[norm].length > 60) map[norm] = map[norm].slice(-60);
+    localStorage.setItem(key, JSON.stringify(map));
+  } catch (_) {}
+}
+
+function getLocalWeightHistory(exerciseName) {
+  try {
+    const map = JSON.parse(localStorage.getItem(getHistoryCacheKey()) || '{}');
+    return map[exerciseName.trim().toLowerCase()] || [];
+  } catch (_) {
+    return [];
+  }
+}
+
+function computeLocalProgressStats() {
+  let totalExercises = 0;
+  let totalTrackedWeight = 0;
+  const records = [];
+
+  for (const d of DAYS_OF_WEEK) {
+    const dayData = state.routine[d.key];
+    if (!dayData || !dayData.exercises) continue;
+    for (const ex of dayData.exercises) {
+      totalExercises++;
+      const w = parseFloat(ex.weight || 0);
+      const initW = parseFloat(ex.initial_weight !== undefined ? ex.initial_weight : w);
+      const diff = Math.round((w - initW) * 10) / 10;
+      totalTrackedWeight += w;
+      records.push({
+        day: d.label,
+        exercise: ex.name,
+        current_weight: w,
+        initial_weight: initW,
+        diff
+      });
+    }
+  }
+
+  return {
+    total_exercises: totalExercises,
+    total_tracked_weight: Math.round(totalTrackedWeight * 10) / 10,
+    records
+  };
+}
+
+// ==========================================
+// 3. RETOUR SONORE & VISUEL
 // ==========================================
 
 let audioCtx = null;
@@ -57,12 +142,12 @@ function playTick(freq = 440) {
     const gain = audioCtx.createGain();
     osc.type = 'sine';
     osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
-    gain.gain.setValueAtTime(0.06, audioCtx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.06);
+    gain.gain.setValueAtTime(0.05, audioCtx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.05);
     osc.connect(gain);
     gain.connect(audioCtx.destination);
     osc.start();
-    osc.stop(audioCtx.currentTime + 0.06);
+    osc.stop(audioCtx.currentTime + 0.05);
   } catch (_) {}
 }
 
@@ -72,8 +157,26 @@ function triggerHaptic(ms = 10) {
   }
 }
 
+function showSaveStatus(text = 'Enregistré ✓', isError = false) {
+  const badge = document.getElementById('save-status-badge');
+  if (!badge) return;
+
+  badge.textContent = text;
+  badge.classList.remove('hidden', 'bg-[#66D145]', 'bg-[#FF5722]', 'text-white', 'text-black');
+  if (isError) {
+    badge.classList.add('bg-[#FF5722]', 'text-white');
+  } else {
+    badge.classList.add('bg-[#66D145]', 'text-black');
+  }
+
+  if (state.saveBadgeTimeout) clearTimeout(state.saveBadgeTimeout);
+  state.saveBadgeTimeout = setTimeout(() => {
+    badge.classList.add('hidden');
+  }, 2200);
+}
+
 // ==========================================
-// 3. INITIALISATION
+// 4. INITIALISATION
 // ==========================================
 
 document.addEventListener('DOMContentLoaded', async () => {
@@ -81,18 +184,19 @@ document.addEventListener('DOMContentLoaded', async () => {
   renderWeekPills();
   updateAuthUI();
 
-  // 1. Charger depuis le cache local pour affichage instantané
-  const cacheKey = state.userEmail ? `gymtrack_routine_${state.userEmail}` : 'gymtrack_routine';
-  const cachedRoutine = localStorage.getItem(cacheKey) || localStorage.getItem('gymtrack_routine');
-  if (cachedRoutine) {
-    try {
-      state.routine = JSON.parse(cachedRoutine);
-      renderDayView();
-      renderProgressStats();
-    } catch (_) {}
+  // 1. Afficher le cache local instantanément
+  const cached = loadRoutineFromLocalCache();
+  if (cached) {
+    state.routine = cached;
+    state.progressStats = computeLocalProgressStats();
+    renderDayView();
+    renderProgressStats();
   }
 
-  // 2. Synchroniser avec le serveur backend
+  // 2. Vérifier le mode de stockage serveur (/api/health)
+  await checkServerHealth();
+
+  // 3. Synchroniser avec le serveur sans jamais écraser des poids locaux en mode éphémère
   await fetchRoutine();
   await fetchProgress();
 
@@ -108,8 +212,44 @@ function renderDateHeader() {
   el.textContent = formatted.charAt(0).toUpperCase() + formatted.slice(1);
 }
 
+async function checkServerHealth() {
+  const pill = document.getElementById('storage-status-pill');
+  const warn = document.getElementById('ephemeral-db-warning');
+  try {
+    const res = await fetch('/api/health');
+    if (res.ok) {
+      const data = await res.json();
+      state.storageMode = data.storage_mode || 'sqlite_local';
+
+      if (pill) {
+        if (state.storageMode === 'postgres') {
+          pill.textContent = 'Cloud DB ✓';
+          pill.className = 'px-2.5 py-1 bg-[#66D145] border-2 border-black font-display text-[10px] font-bold uppercase tracking-wider text-black';
+        } else if (state.storageMode === 'ephemeral') {
+          pill.textContent = 'Sauvegarde locale ✓';
+          pill.className = 'px-2.5 py-1 bg-[#FFD600] border-2 border-black font-display text-[10px] font-bold uppercase tracking-wider text-black';
+        } else {
+          pill.textContent = 'SQLite DB ✓';
+          pill.className = 'px-2.5 py-1 bg-white border-2 border-black font-display text-[10px] font-bold uppercase tracking-wider text-black';
+        }
+      }
+
+      if (warn) {
+        if (state.storageMode === 'ephemeral') {
+          warn.classList.remove('hidden');
+        } else {
+          warn.classList.add('hidden');
+        }
+      }
+    }
+  } catch (_) {
+    state.storageMode = 'offline';
+    if (pill) pill.textContent = 'Mode hors-ligne';
+  }
+}
+
 // ==========================================
-// 4. API & AUTH HEADERS
+// 5. API & AUTH HEADERS
 // ==========================================
 
 function getAuthHeaders() {
@@ -137,28 +277,55 @@ function getApiUrl(base) {
 }
 
 async function fetchRoutine() {
+  const localCached = loadRoutineFromLocalCache();
+  const isLocalDirty = localStorage.getItem(`${getRoutineCacheKey()}_dirty`) === '1';
+
+  // Si Vercel tourne en mode /tmp éphémère et que l'utilisateur a déjà sauvegardé des poids localement,
+  // ne JAMAIS écraser ses données avec le DEFAULT_ROUTINE réinitialisé du conteneur !
+  if (state.storageMode === 'ephemeral' && localCached && isLocalDirty) {
+    state.routine = localCached;
+    renderDayView();
+    // Pousser les données locales vers l'instance active pour les endpoints stats/IA
+    fetch(getApiUrl('/api/routine'), {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(state.routine)
+    }).catch(() => {});
+    if (state.activeTab === 'suivi') populateChartExerciseDropdown();
+    return;
+  }
+
   try {
     const res = await fetch(getApiUrl('/api/routine'), {
       headers: getAuthHeaders()
     });
     if (res.ok) {
       state.routine = await res.json();
-      const cacheKey = state.userEmail ? `gymtrack_routine_${state.userEmail}` : 'gymtrack_routine';
-      localStorage.setItem(cacheKey, JSON.stringify(state.routine));
+      localStorage.setItem(getRoutineCacheKey(), JSON.stringify(state.routine));
       renderDayView();
       if (state.activeTab === 'suivi') {
         populateChartExerciseDropdown();
       }
     } else if (res.status === 401) {
-      // Session expirée ou non autorisée
-      console.warn("Session expirée ou mot de passe requis.");
+      console.warn('Session expirée ou authentification requise.');
     }
   } catch (err) {
-    console.warn("Mode hors-ligne ou erreur API routine:", err);
+    console.warn('Mode hors-ligne ou erreur API routine:', err);
   }
 }
 
 async function fetchProgress() {
+  // Calcul instantané local d'abord
+  state.progressStats = computeLocalProgressStats();
+  renderProgressStats();
+
+  if (state.storageMode === 'ephemeral') {
+    if (state.activeTab === 'suivi' && state.selectedChartExercise) {
+      loadAndRenderExerciseChart(state.selectedChartExercise);
+    }
+    return;
+  }
+
   try {
     const res = await fetch(getApiUrl('/api/progress'), {
       headers: getAuthHeaders()
@@ -171,42 +338,46 @@ async function fetchProgress() {
       }
     }
   } catch (err) {
-    console.warn("Erreur chargement progression:", err);
+    console.warn('Erreur chargement progression:', err);
   }
 }
 
 // ==========================================
-// 5. GESTION DES ONGLETS (Séance vs Suivi)
+// 6. GESTION DES ONGLETS (Séance vs Suivi)
 // ==========================================
 
 function switchMainTab(tab) {
   state.activeTab = tab;
   const viewRoutine = document.getElementById('view-routine');
   const viewSuivi = document.getElementById('view-suivi');
-  const btnRoutine = document.getElementById('tab-btn-routine');
-  const btnSuivi = document.getElementById('tab-btn-suivi');
+
+  // Desktop nav tabs
+  const navRoutine = document.getElementById('nav-tab-routine');
+  const navSuivi = document.getElementById('nav-tab-suivi');
+  // Mobile nav tabs
+  const mobRoutine = document.getElementById('mob-tab-routine');
+  const mobSuivi = document.getElementById('mob-tab-suivi');
 
   if (tab === 'routine') {
     if (viewRoutine) viewRoutine.classList.remove('hidden');
     if (viewSuivi) viewSuivi.classList.add('hidden');
 
-    if (btnRoutine) {
-      btnRoutine.className = "flex-1 py-2 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition bg-emerald-500 text-slate-950 shadow-md";
-    }
-    if (btnSuivi) {
-      btnSuivi.className = "flex-1 py-2 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition text-slate-400 hover:text-white";
-    }
+    if (navRoutine) navRoutine.className = 'font-display text-xs font-bold uppercase tracking-wider pb-1 border-b-2 border-black text-black transition';
+    if (navSuivi) navSuivi.className = 'font-display text-xs font-bold uppercase tracking-wider pb-1 border-b-2 border-transparent text-neutral-600 hover:text-black transition';
+
+    if (mobRoutine) mobRoutine.className = 'py-2.5 px-3 border-r-2 border-black font-display text-xs font-bold uppercase tracking-wider bg-black text-white flex items-center justify-center gap-1.5';
+    if (mobSuivi) mobSuivi.className = 'py-2.5 px-3 font-display text-xs font-bold uppercase tracking-wider bg-white text-black flex items-center justify-center gap-1.5';
+
     renderDayView();
   } else {
     if (viewRoutine) viewRoutine.classList.add('hidden');
     if (viewSuivi) viewSuivi.classList.remove('hidden');
 
-    if (btnSuivi) {
-      btnSuivi.className = "flex-1 py-2 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition bg-emerald-500 text-slate-950 shadow-md";
-    }
-    if (btnRoutine) {
-      btnRoutine.className = "flex-1 py-2 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition text-slate-400 hover:text-white";
-    }
+    if (navSuivi) navSuivi.className = 'font-display text-xs font-bold uppercase tracking-wider pb-1 border-b-2 border-black text-black transition';
+    if (navRoutine) navRoutine.className = 'font-display text-xs font-bold uppercase tracking-wider pb-1 border-b-2 border-transparent text-neutral-600 hover:text-black transition';
+
+    if (mobSuivi) mobSuivi.className = 'py-2.5 px-3 font-display text-xs font-bold uppercase tracking-wider bg-black text-white flex items-center justify-center gap-1.5';
+    if (mobRoutine) mobRoutine.className = 'py-2.5 px-3 border-r-2 border-black font-display text-xs font-bold uppercase tracking-wider bg-white text-black flex items-center justify-center gap-1.5';
 
     populateChartExerciseDropdown();
   }
@@ -216,7 +387,7 @@ function switchMainTab(tab) {
 }
 
 // ==========================================
-// 6. AUTHENTIFICATION SÉCURISÉE (GMAIL & MOT DE PASSE)
+// 7. AUTHENTIFICATION SÉCURISÉE (GMAIL & MDP)
 // ==========================================
 
 function updateAuthUI() {
@@ -230,16 +401,16 @@ function updateAuthUI() {
   if (state.userEmail && state.authToken) {
     if (headerLabel) headerLabel.textContent = state.userEmail.split('@')[0];
     if (headerBtn) {
-      headerBtn.className = "px-2.5 py-1.5 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 text-xs font-bold transition flex items-center gap-1.5 shadow-sm";
+      headerBtn.className = 'px-4 sm:px-6 py-3 flex items-center gap-2 bg-[#00B8F0] hover:bg-black hover:text-white transition font-display text-xs font-bold uppercase tracking-wider';
     }
     if (connectedView) connectedView.classList.remove('hidden');
     if (disconnectedView) disconnectedView.classList.add('hidden');
     if (connectedEmail) connectedEmail.textContent = state.userEmail;
     if (connectedAvatar) connectedAvatar.textContent = state.userEmail.charAt(0).toUpperCase();
   } else {
-    if (headerLabel) headerLabel.textContent = "Gmail";
+    if (headerLabel) headerLabel.textContent = 'Compte';
     if (headerBtn) {
-      headerBtn.className = "px-2.5 py-1.5 rounded-xl bg-[#172036] hover:bg-slate-800 text-slate-200 border border-[#1e2c47] text-xs font-bold transition flex items-center gap-1.5 shadow-sm";
+      headerBtn.className = 'px-4 sm:px-6 py-3 flex items-center gap-2 hover:bg-black hover:text-white transition font-display text-xs font-bold uppercase tracking-wider';
     }
     if (connectedView) connectedView.classList.add('hidden');
     if (disconnectedView) disconnectedView.classList.remove('hidden');
@@ -253,11 +424,11 @@ async function loginUser() {
   const password = pwInput ? pwInput.value.trim() : '';
 
   if (!email || !email.includes('@')) {
-    alert("Veuillez entrer une adresse email valide.");
+    alert('Veuillez entrer une adresse email valide.');
     return;
   }
   if (!password) {
-    alert("Veuillez saisir votre mot de passe ou code secret.");
+    alert('Veuillez saisir votre mot de passe ou code secret.');
     return;
   }
 
@@ -280,13 +451,14 @@ async function loginUser() {
 
       await fetchRoutine();
       await fetchProgress();
+      showSaveStatus('Connecté ✓');
       playTick(700);
     } else {
       const err = await res.json();
-      alert(err.detail || "Identifiants incorrects.");
+      alert(err.detail || 'Identifiants incorrects.');
     }
   } catch (err) {
-    alert("Erreur de communication avec le serveur.");
+    alert('Erreur de communication avec le serveur.');
   }
 }
 
@@ -297,11 +469,11 @@ async function registerUser() {
   const password = pwInput ? pwInput.value.trim() : '';
 
   if (!email || !email.includes('@')) {
-    alert("Veuillez entrer une adresse email valide.");
+    alert('Veuillez entrer une adresse email valide.');
     return;
   }
   if (password.length < 4) {
-    alert("Votre mot de passe doit comporter au moins 4 caractères.");
+    alert('Votre mot de passe doit comporter au moins 4 caractères.');
     return;
   }
 
@@ -322,7 +494,6 @@ async function registerUser() {
       updateAuthUI();
       closeModal('modal-auth');
 
-      // Si l'utilisateur avait une routine locale, la sauvegarder
       if (Object.keys(state.routine).length > 0) {
         await fetch(getApiUrl('/api/routine'), {
           method: 'POST',
@@ -333,13 +504,14 @@ async function registerUser() {
 
       await fetchRoutine();
       await fetchProgress();
+      showSaveStatus('Compte créé ✓');
       playTick(800);
     } else {
       const err = await res.json();
-      alert(err.detail || "Erreur lors de la création du compte.");
+      alert(err.detail || 'Erreur lors de la création du compte.');
     }
   } catch (err) {
-    alert("Erreur réseau.");
+    alert('Erreur réseau.');
   }
 }
 
@@ -366,7 +538,7 @@ async function logoutUser() {
 }
 
 // ==========================================
-// 7. SÉLECTEUR DU JOUR (Lundi -> Dimanche)
+// 8. SÉLECTEUR DU JOUR (Lundi -> Dimanche)
 // ==========================================
 
 function renderWeekPills() {
@@ -377,17 +549,17 @@ function renderWeekPills() {
     const isSelected = d.key === state.selectedDay;
     const isToday = d.key === state.todayKey;
 
-    let baseClasses = "relative flex flex-col items-center justify-center py-2.5 px-1 rounded-xl font-bold transition text-xs border ";
+    let classes = 'relative flex flex-col items-center justify-center py-2.5 px-1 border-2 border-black font-display font-bold uppercase transition text-xs ';
     if (isSelected) {
-      baseClasses += "bg-emerald-500 text-slate-950 border-emerald-400 shadow-md shadow-emerald-500/20";
+      classes += 'bg-black text-white';
     } else {
-      baseClasses += "bg-[#172036] text-slate-300 border-[#1e2c47] hover:border-slate-500";
+      classes += 'bg-white text-black hover:bg-[#00B8F0]';
     }
 
     return `
-      <button onclick="selectDay('${d.key}')" class="${baseClasses}">
-        ${isToday ? '<span class="absolute -top-1 px-1 rounded-full text-[8px] font-black bg-emerald-400 text-slate-950">AUJ</span>' : ''}
-        <span class="text-[10px] tracking-wider uppercase">${d.short}</span>
+      <button onclick="selectDay('${d.key}')" class="${classes}">
+        ${isToday ? '<span class="absolute -top-2.5 px-1.5 py-0.5 text-[8px] font-extrabold bg-[#FFD600] text-black border border-black tracking-wider">AUJ</span>' : ''}
+        <span class="text-[11px] tracking-wider">${d.short}</span>
       </button>
     `;
   }).join('');
@@ -405,7 +577,7 @@ function renderDayView() {
   const dayData = state.routine[dayKey] || {
     title: dayKey.charAt(0).toUpperCase() + dayKey.slice(1),
     is_rest: false,
-    notes: "",
+    notes: '',
     exercises: []
   };
 
@@ -413,11 +585,11 @@ function renderDayView() {
   if (badgeEl) {
     if (dayKey === state.todayKey) {
       badgeEl.textContent = "AUJOURD'HUI";
-      badgeEl.className = "px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30";
+      badgeEl.className = 'inline-block px-2.5 py-0.5 bg-black text-white font-display text-[10px] font-bold uppercase tracking-widest';
     } else {
       const dObj = DAYS_OF_WEEK.find(d => d.key === dayKey);
       badgeEl.textContent = dObj ? dObj.label.toUpperCase() : dayKey.toUpperCase();
-      badgeEl.className = "px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-slate-800 text-slate-400 border border-slate-700";
+      badgeEl.className = 'inline-block px-2.5 py-0.5 bg-white text-black border-2 border-black font-display text-[10px] font-bold uppercase tracking-widest';
     }
   }
 
@@ -426,7 +598,7 @@ function renderDayView() {
 
   const notesEl = document.getElementById('selected-day-notes');
   if (notesEl) {
-    notesEl.textContent = dayData.notes || (dayData.is_rest ? "Jour de récupération et régénération" : "Séance d'entraînement");
+    notesEl.textContent = dayData.notes || (dayData.is_rest ? 'Jour de récupération et régénération.' : "Séance d'entraînement du jour.");
   }
 
   const container = document.getElementById('exercises-list-container');
@@ -436,17 +608,19 @@ function renderDayView() {
 
   if (dayData.is_rest && exercises.length === 0) {
     container.innerHTML = `
-      <div class="bg-[#0f1626] border border-[#1e2c47] rounded-2xl p-6 text-center space-y-3">
-        <div class="w-12 h-12 rounded-full bg-emerald-500/10 text-emerald-400 flex items-center justify-center mx-auto text-xl">
-          🌙
+      <div class="md:col-span-2 bg-white border-2 border-black p-8 text-center space-y-3 c40-shadow">
+        <div class="inline-block px-3 py-1 bg-[#FFD600] border-2 border-black font-display text-xs font-extrabold uppercase tracking-widest">
+          RÉCUPÉRATION
         </div>
-        <h4 class="text-base font-bold text-white">Jour de Repos & Récupération</h4>
-        <p class="text-xs text-slate-400 max-w-sm mx-auto">
-          ${dayData.notes || "Pas de musculation aujourd'hui. Laissez vos muscles se reconstruire et hydratez-vous bien."}
+        <h3 class="font-display text-2xl font-extrabold text-black">Jour de Repos &amp; Jeûne</h3>
+        <p class="text-sm text-neutral-700 max-w-md mx-auto">
+          ${escapeHtml(dayData.notes || "Pas de musculation aujourd'hui. Laissez vos muscles se reconstruire et hydratez-vous bien.")}
         </p>
-        <button onclick="openAddModalForCurrentDay()" class="mt-2 text-xs font-bold text-emerald-400 hover:underline">
-          + Ajouter un exercice malgré tout
-        </button>
+        <div class="pt-2">
+          <button onclick="openAddModalForCurrentDay()" class="c40-btn-cyan px-4 py-2 text-xs">
+            + Ajouter un exercice malgré tout
+          </button>
+        </div>
       </div>
     `;
     if (window.lucide) lucide.createIcons();
@@ -455,9 +629,9 @@ function renderDayView() {
 
   if (exercises.length === 0) {
     container.innerHTML = `
-      <div class="bg-[#0f1626] border border-dashed border-[#1e2c47] rounded-2xl p-6 text-center space-y-2">
-        <p class="text-xs text-slate-400">Aucun exercice programmé pour ce jour.</p>
-        <button onclick="openAddModalForCurrentDay()" class="text-xs font-bold text-emerald-400 hover:underline">
+      <div class="md:col-span-2 bg-white border-2 border-dashed border-black p-8 text-center space-y-3">
+        <p class="text-sm font-medium text-neutral-700">Aucun exercice programmé pour ce jour.</p>
+        <button onclick="openAddModalForCurrentDay()" class="c40-btn-cyan px-4 py-2 text-xs">
           + Ajouter votre premier exercice
         </button>
       </div>
@@ -471,7 +645,7 @@ function renderDayView() {
 }
 
 // ==========================================
-// 8. SUIVI DU POIDS & SYNCHRONISATION MULTI-JOURS
+// 9. SUIVI DU POIDS (MAINTIEN + SAISIE DIRECTE)
 // ==========================================
 
 function renderExerciseCard(ex, dayKey) {
@@ -481,39 +655,43 @@ function renderExerciseCard(ex, dayKey) {
 
   let diffBadge = '';
   if (diff > 0) {
-    diffBadge = `<span class="px-2 py-0.5 rounded text-[10px] font-black bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">+${diff} kg</span>`;
+    diffBadge = `<span id="diff-badge-${ex.id}" class="px-2 py-0.5 text-[10px] font-display font-extrabold uppercase bg-[#66D145] text-black border border-black">+${diff} kg</span>`;
   } else if (diff < 0) {
-    diffBadge = `<span class="px-2 py-0.5 rounded text-[10px] font-black bg-amber-500/20 text-amber-400 border border-amber-500/30">${diff} kg</span>`;
+    diffBadge = `<span id="diff-badge-${ex.id}" class="px-2 py-0.5 text-[10px] font-display font-extrabold uppercase bg-[#FFD600] text-black border border-black">${diff} kg</span>`;
+  } else {
+    diffBadge = `<span id="diff-badge-${ex.id}" class="hidden"></span>`;
   }
 
   return `
-    <div class="bg-[#0f1626] border border-[#1e2c47] rounded-2xl p-4 sm:p-5 shadow-sm space-y-3 transition hover:border-slate-700" id="card-${ex.id}">
-      <div class="flex items-start justify-between gap-3">
-        <div>
-          <div class="flex items-center gap-2">
-            <h3 class="font-black text-white text-base">${escapeHtml(ex.name)}</h3>
+    <div class="c40-card flex flex-col justify-between" id="card-${ex.id}">
+      <!-- Card Header -->
+      <div class="p-4 sm:p-5 flex items-start justify-between gap-3">
+        <div class="space-y-2 min-w-0">
+          <div class="flex flex-wrap items-center gap-2">
+            <h3 class="font-display font-extrabold text-black text-base sm:text-lg leading-snug">${escapeHtml(ex.name)}</h3>
             ${diffBadge}
           </div>
-          <div class="flex items-center gap-2 text-xs text-slate-400 mt-1">
-            <span class="px-2 py-0.5 rounded bg-[#172036] font-bold text-slate-300 border border-[#1e2c47]">${ex.sets || 3} séries</span>
-            <span>×</span>
-            <span class="px-2 py-0.5 rounded bg-[#172036] font-bold text-slate-300 border border-[#1e2c47]">${escapeHtml(String(ex.reps || 10))} reps</span>
+          <div class="flex items-center gap-2 text-xs font-display font-bold uppercase tracking-wider">
+            <span class="px-2 py-0.5 bg-[#F5F5F5] border border-black text-black">${ex.sets || 3} séries</span>
+            <span class="text-black">×</span>
+            <span class="px-2 py-0.5 bg-[#F5F5F5] border border-black text-black">${escapeHtml(String(ex.reps || 10))} reps</span>
           </div>
         </div>
 
-        <button onclick="deleteExercise('${dayKey}', '${ex.id}')" class="p-1.5 rounded-lg text-slate-500 hover:text-red-400 hover:bg-red-500/10 transition" title="Supprimer">
+        <button onclick="deleteExercise('${dayKey}', '${ex.id}')" class="w-8 h-8 border-2 border-black bg-white hover:bg-[#FF5722] hover:text-white flex items-center justify-center transition shrink-0" title="Supprimer">
           <i data-lucide="trash-2" class="w-4 h-4"></i>
         </button>
       </div>
 
-      <div class="bg-[#172036] border border-[#1e2c47] rounded-xl p-3 flex items-center justify-between">
-        <span class="text-xs font-bold text-slate-400 uppercase tracking-wider">Charge de travail</span>
+      <!-- Weight Control Footer -->
+      <div class="border-t-2 border-black bg-[#F5F5F5] px-4 py-3 flex items-center justify-between gap-2">
+        <span class="font-display text-[11px] font-extrabold uppercase tracking-wider text-black">Charge (kg)</span>
 
-        <div class="flex items-center gap-2">
+        <div class="flex items-stretch">
           <!-- Bouton Moins (-) -->
-          <button 
+          <button
             type="button"
-            class="hold-btn w-9 h-9 rounded-xl bg-[#0f1626] border border-[#1e2c47] text-slate-200 font-black text-base flex items-center justify-center hover:bg-slate-800 active:scale-95 transition"
+            class="hold-btn w-10 h-10 bg-white border-2 border-black text-black font-display font-extrabold text-lg flex items-center justify-center hover:bg-black hover:text-white"
             onmousedown="startWeightHold('${dayKey}', '${ex.id}', -0.5)"
             onmouseup="stopWeightHold()"
             onmouseleave="stopWeightHold()"
@@ -524,15 +702,25 @@ function renderExerciseCard(ex, dayKey) {
             −
           </button>
 
-          <!-- Affichage Poids -->
-          <div class="min-w-[70px] text-center font-mono font-black text-emerald-400 text-lg" id="weight-val-${ex.id}">
-            ${currentW} <span class="text-xs text-slate-400 font-sans font-normal">kg</span>
+          <!-- Saisie directe du poids -->
+          <div class="flex items-center justify-center bg-white border-y-2 border-black px-2 min-w-[78px]">
+            <input
+              type="number"
+              step="0.5"
+              min="0"
+              id="weight-input-${ex.id}"
+              value="${currentW}"
+              onchange="onDirectWeightInput('${dayKey}', '${ex.id}', this.value)"
+              class="w-14 text-center font-display font-extrabold text-black text-base bg-transparent outline-none"
+              aria-label="Poids en kg"
+            />
+            <span class="font-display text-[11px] font-bold text-neutral-600 ml-0.5">kg</span>
           </div>
 
           <!-- Bouton Plus (+) -->
-          <button 
+          <button
             type="button"
-            class="hold-btn w-9 h-9 rounded-xl bg-[#0f1626] border border-[#1e2c47] text-slate-200 font-black text-base flex items-center justify-center hover:bg-slate-800 active:scale-95 transition"
+            class="hold-btn w-10 h-10 bg-[#00B8F0] border-2 border-black text-black font-display font-extrabold text-lg flex items-center justify-center hover:bg-black hover:text-white"
             onmousedown="startWeightHold('${dayKey}', '${ex.id}', 0.5)"
             onmouseup="stopWeightHold()"
             onmouseleave="stopWeightHold()"
@@ -562,11 +750,10 @@ function startWeightHold(dayKey, exerciseId, delta, event) {
   currentHoldDelta = delta;
 
   holdTimeout = setTimeout(() => {
-    let speed = 90;
     holdInterval = setInterval(() => {
       applyWeightChange(dayKey, exerciseId, currentHoldDelta);
       triggerHaptic(8);
-    }, speed);
+    }, 90);
   }, 250);
 }
 
@@ -581,6 +768,13 @@ function stopWeightHold() {
   }
 }
 
+function onDirectWeightInput(dayKey, exerciseId, rawValue) {
+  const parsed = parseFloat(rawValue);
+  if (isNaN(parsed) || parsed < 0) return;
+  const rounded = Math.round(parsed * 10) / 10;
+  setExerciseWeight(dayKey, exerciseId, rounded);
+}
+
 function applyWeightChange(dayKey, exerciseId, delta) {
   const dayData = state.routine[dayKey];
   if (!dayData || !dayData.exercises) return;
@@ -588,64 +782,112 @@ function applyWeightChange(dayKey, exerciseId, delta) {
   const ex = dayData.exercises.find(e => String(e.id) === String(exerciseId));
   if (!ex) return;
 
-  let currentW = parseFloat(ex.weight || 0);
-  let newW = Math.max(0, Math.round((currentW + delta) * 10) / 10);
+  const currentW = parseFloat(ex.weight || 0);
+  const newW = Math.max(0, Math.round((currentW + delta) * 10) / 10);
   if (newW === currentW) return;
+
+  playTick(delta > 0 ? 550 : 380);
+  setExerciseWeight(dayKey, exerciseId, newW);
+}
+
+function setExerciseWeight(dayKey, exerciseId, newW) {
+  const dayData = state.routine[dayKey];
+  if (!dayData || !dayData.exercises) return;
+
+  const ex = dayData.exercises.find(e => String(e.id) === String(exerciseId));
+  if (!ex) return;
 
   const targetName = ex.name.trim().toLowerCase();
 
-  // SYNCHRONISATION MULTI-JOURS :
-  // Met à jour la charge sur TOUS les jours où le même exercice existe !
+  // SYNCHRONISATION MULTI-JOURS
   for (const d of DAYS_OF_WEEK) {
     const dObj = state.routine[d.key];
     if (dObj && dObj.exercises) {
       for (const e of dObj.exercises) {
         if (e.name.trim().toLowerCase() === targetName) {
+          if (e.initial_weight === undefined) e.initial_weight = e.weight || 0;
           e.weight = newW;
-          const valEl = document.getElementById(`weight-val-${e.id}`);
-          if (valEl) {
-            valEl.innerHTML = `${newW} <span class="text-xs text-slate-400 font-sans font-normal">kg</span>`;
+
+          const inputEl = document.getElementById(`weight-input-${e.id}`);
+          if (inputEl && document.activeElement !== inputEl) {
+            inputEl.value = newW;
+          }
+
+          const diff = Math.round((newW - parseFloat(e.initial_weight || 0)) * 10) / 10;
+          const badgeEl = document.getElementById(`diff-badge-${e.id}`);
+          if (badgeEl) {
+            if (diff > 0) {
+              badgeEl.textContent = `+${diff} kg`;
+              badgeEl.className = 'px-2 py-0.5 text-[10px] font-display font-extrabold uppercase bg-[#66D145] text-black border border-black';
+            } else if (diff < 0) {
+              badgeEl.textContent = `${diff} kg`;
+              badgeEl.className = 'px-2 py-0.5 text-[10px] font-display font-extrabold uppercase bg-[#FFD600] text-black border border-black';
+            } else {
+              badgeEl.className = 'hidden';
+            }
           }
         }
       }
     }
   }
 
-  playTick(delta > 0 ? 550 : 380);
+  // 1. Sauvegarde immédiate en cache local
+  saveRoutineToLocalCache(state.routine);
+  state.progressStats = computeLocalProgressStats();
 
-  const cacheKey = state.userEmail ? `gymtrack_routine_${state.userEmail}` : 'gymtrack_routine';
-  localStorage.setItem(cacheKey, JSON.stringify(state.routine));
-
-  debounceSyncWeight(dayKey, exerciseId, newW);
+  // 2. Synchronisation debounced vers la base de données
+  debounceSyncWeight(dayKey, exerciseId, ex.name, newW);
 }
 
-function debounceSyncWeight(dayKey, exerciseId, newWeight) {
+function debounceSyncWeight(dayKey, exerciseId, exerciseName, newWeight) {
   const key = `${dayKey}_${exerciseId}`;
   if (state.syncDebounceTimers[key]) {
     clearTimeout(state.syncDebounceTimers[key]);
   }
 
   state.syncDebounceTimers[key] = setTimeout(async () => {
+    appendLocalWeightHistory(exerciseName, newWeight);
+
     try {
-      await fetch(getApiUrl('/api/routine/weight'), {
+      const res = await fetch(getApiUrl('/api/routine/weight'), {
         method: 'PUT',
         headers: getAuthHeaders(),
         body: JSON.stringify({
           day: dayKey,
           exercise_id: exerciseId,
+          exercise_name: exerciseName,
           weight: newWeight,
           email: state.userEmail || null
         })
       });
-      fetchProgress();
+
+      if (res.ok) {
+        showSaveStatus('Enregistré ✓');
+        fetchProgress();
+      } else if (res.status === 404) {
+        // Instance serveur fraîche : pousser toute la routine puis réessayer
+        const pushRes = await fetch(getApiUrl('/api/routine'), {
+          method: 'POST',
+          headers: getAuthHeaders(),
+          body: JSON.stringify(state.routine)
+        });
+        if (pushRes.ok) {
+          showSaveStatus('Enregistré ✓');
+        } else {
+          showSaveStatus('Sauvé en local ✓');
+        }
+      } else {
+        showSaveStatus('Sauvé en local ✓');
+      }
     } catch (err) {
-      console.warn("Échec de synchronisation du poids:", err);
+      console.warn('Synchronisation réseau impossible, sauvegardé en local:', err);
+      showSaveStatus('Sauvé en local ✓');
     }
   }, 350);
 }
 
 // ==========================================
-// 9. LE GRAPHIQUE DE SUIVI DÉDIÉ (Chart.js)
+// 10. LE GRAPHIQUE DE SUIVI (C40 Chart.js)
 // ==========================================
 
 function getAllRoutineExercises() {
@@ -664,7 +906,8 @@ function getAllRoutineExercises() {
             day: day.label,
             dayKey: day.key,
             id: ex.id,
-            weight: ex.weight || 0
+            weight: ex.weight || 0,
+            initial_weight: ex.initial_weight !== undefined ? ex.initial_weight : (ex.weight || 0)
           });
         }
       }
@@ -708,15 +951,42 @@ function onExerciseChartSelect(exerciseName) {
 async function loadAndRenderExerciseChart(exerciseName) {
   if (!exerciseName) return;
 
+  const allEx = getAllRoutineExercises();
+  const localEx = allEx.find(e => e.name.toLowerCase() === exerciseName.toLowerCase());
+  const localHist = getLocalWeightHistory(exerciseName);
+
+  // Construire un fallback local fiable
+  const fallbackData = {
+    exercise_name: localEx ? localEx.name : exerciseName,
+    day: localEx ? localEx.day : 'Séance',
+    initial_weight: localEx ? parseFloat(localEx.initial_weight || 0) : 0,
+    current_weight: localEx ? parseFloat(localEx.weight || 0) : 0,
+    diff: localEx ? Math.round((parseFloat(localEx.weight || 0) - parseFloat(localEx.initial_weight || 0)) * 10) / 10 : 0,
+    history: localHist.length > 0
+      ? localHist
+      : [{ weight: localEx ? parseFloat(localEx.weight || 0) : 0, recorded_at: 'Actuel' }]
+  };
+
+  if (state.storageMode === 'ephemeral' || state.storageMode === 'offline') {
+    renderExerciseChartUI(fallbackData);
+    return;
+  }
+
   try {
     const url = getApiUrl(`/api/progress/history?exercise=${encodeURIComponent(exerciseName)}`);
     const res = await fetch(url, { headers: getAuthHeaders() });
-    if (!res.ok) return;
-
-    const data = await res.json();
-    renderExerciseChartUI(data);
+    if (res.ok) {
+      const data = await res.json();
+      // Si l'historique local a plus de points (mode hybride), les fusionner
+      if ((!data.history || data.history.length <= 1) && localHist.length > 1) {
+        data.history = localHist;
+      }
+      renderExerciseChartUI(data);
+    } else {
+      renderExerciseChartUI(fallbackData);
+    }
   } catch (err) {
-    console.warn("Erreur chargement graphique:", err);
+    renderExerciseChartUI(fallbackData);
   }
 }
 
@@ -727,20 +997,20 @@ function renderExerciseChartUI(data) {
   const currentEl = document.getElementById('chart-stat-current');
 
   if (nameEl) nameEl.textContent = data.exercise_name || state.selectedChartExercise;
-  if (badgeDayEl) badgeDayEl.textContent = data.day || "Séance";
+  if (badgeDayEl) badgeDayEl.textContent = (data.day || 'Séance').toUpperCase();
   if (currentEl) currentEl.textContent = `${data.current_weight} kg`;
 
   if (diffEl) {
     const diff = data.diff;
     if (diff > 0) {
-      diffEl.textContent = `+${diff} kg 🔥`;
-      diffEl.className = "text-sm font-black text-emerald-400";
+      diffEl.textContent = `+${diff} kg`;
+      diffEl.className = 'font-display text-base font-extrabold text-[#16a34a]';
     } else if (diff < 0) {
       diffEl.textContent = `${diff} kg`;
-      diffEl.className = "text-sm font-black text-amber-400";
+      diffEl.className = 'font-display text-base font-extrabold text-[#FF5722]';
     } else {
-      diffEl.textContent = `0.0 kg`;
-      diffEl.className = "text-sm font-black text-slate-400";
+      diffEl.textContent = '0.0 kg';
+      diffEl.className = 'font-display text-base font-extrabold text-black';
     }
   }
 
@@ -752,18 +1022,16 @@ function renderExerciseChartUI(data) {
   const weights = [];
 
   history.forEach((h, idx) => {
-    let label = `Pt ${idx + 1}`;
-    if (h.recorded_at === "Départ") {
-      label = "Départ";
-    } else if (h.recorded_at === "Actuel") {
-      label = "Actuel";
+    let label = `S${idx + 1}`;
+    if (h.recorded_at === 'Départ') {
+      label = 'Départ';
+    } else if (h.recorded_at === 'Actuel') {
+      label = 'Actuel';
     } else if (h.recorded_at) {
       try {
         const d = new Date(h.recorded_at);
         label = d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
-      } catch (_) {
-        label = `S${idx + 1}`;
-      }
+      } catch (_) {}
     }
     labels.push(label);
     weights.push(h.weight);
@@ -773,10 +1041,9 @@ function renderExerciseChartUI(data) {
   const maxW = Math.ceil(Math.max(...weights) + 5);
 
   const ctx = canvas.getContext('2d');
-
   const gradient = ctx.createLinearGradient(0, 0, 0, 300);
-  gradient.addColorStop(0, 'rgba(16, 185, 129, 0.35)');
-  gradient.addColorStop(1, 'rgba(16, 185, 129, 0.0)');
+  gradient.addColorStop(0, 'rgba(0, 184, 240, 0.40)');
+  gradient.addColorStop(1, 'rgba(0, 184, 240, 0.02)');
 
   if (state.chartInstance) {
     state.chartInstance.destroy();
@@ -785,22 +1052,22 @@ function renderExerciseChartUI(data) {
   state.chartInstance = new Chart(ctx, {
     type: 'line',
     data: {
-      labels: labels,
+      labels,
       datasets: [{
         label: 'Charge (kg)',
         data: weights,
-        borderColor: '#10b981',
+        borderColor: '#000000',
         borderWidth: 3,
         backgroundColor: gradient,
         fill: true,
-        tension: 0.35,
-        pointBackgroundColor: '#34d399',
-        pointBorderColor: '#0f1626',
+        tension: 0.25,
+        pointBackgroundColor: '#00B8F0',
+        pointBorderColor: '#000000',
         pointBorderWidth: 2,
         pointRadius: 6,
         pointHoverRadius: 9,
-        pointHoverBackgroundColor: '#10b981',
-        pointHoverBorderColor: '#ffffff',
+        pointHoverBackgroundColor: '#FFD600',
+        pointHoverBorderColor: '#000000',
       }]
     },
     options: {
@@ -809,11 +1076,12 @@ function renderExerciseChartUI(data) {
       plugins: {
         legend: { display: false },
         tooltip: {
-          backgroundColor: '#0f1626',
-          titleColor: '#34d399',
-          bodyColor: '#f8fafc',
-          borderColor: '#1e2c47',
-          borderWidth: 1,
+          backgroundColor: '#000000',
+          titleColor: '#00B8F0',
+          bodyColor: '#ffffff',
+          borderColor: '#000000',
+          borderWidth: 2,
+          cornerRadius: 0,
           padding: 10,
           displayColors: false,
           callbacks: {
@@ -823,16 +1091,18 @@ function renderExerciseChartUI(data) {
       },
       scales: {
         x: {
-          grid: { color: 'rgba(255, 255, 255, 0.05)' },
-          ticks: { color: '#94a3b8', font: { weight: 'bold', size: 11 } }
+          grid: { color: 'rgba(0, 0, 0, 0.08)' },
+          border: { color: '#000000', width: 2 },
+          ticks: { color: '#000000', font: { family: 'Space Grotesk', weight: '700', size: 11 } }
         },
         y: {
           min: minW,
           max: maxW,
-          grid: { color: 'rgba(255, 255, 255, 0.05)' },
+          grid: { color: 'rgba(0, 0, 0, 0.08)' },
+          border: { color: '#000000', width: 2 },
           ticks: {
-            color: '#94a3b8',
-            font: { weight: 'bold', size: 11 },
+            color: '#000000',
+            font: { family: 'Space Grotesk', weight: '700', size: 11 },
             callback: (val) => `${val} kg`
           }
         }
@@ -842,7 +1112,7 @@ function renderExerciseChartUI(data) {
 }
 
 // ==========================================
-// 10. AJOUT MANUEL & PAR TEXTE IA
+// 11. AJOUT MANUEL & PAR TEXTE IA
 // ==========================================
 
 function openModal(modalId) {
@@ -877,13 +1147,22 @@ async function submitManualExercise() {
   const day = document.getElementById('input-manual-day').value;
   const name = document.getElementById('input-manual-name').value.trim();
   const sets = parseInt(document.getElementById('input-manual-sets').value) || 3;
-  const reps = document.getElementById('input-manual-reps').value.trim() || "10";
+  const reps = document.getElementById('input-manual-reps').value.trim() || '10';
   const weight = parseFloat(document.getElementById('input-manual-weight').value) || 0;
 
   if (!name) {
     alert("Veuillez entrer le nom de l'exercice.");
     return;
   }
+
+  const localFallbackEx = {
+    id: `${day.slice(0, 3)}_${Date.now().toString(36)}`,
+    name,
+    sets,
+    reps,
+    weight,
+    initial_weight: weight
+  };
 
   try {
     const res = await fetch(getApiUrl('/api/routine/exercise'), {
@@ -899,33 +1178,36 @@ async function submitManualExercise() {
       })
     });
 
-    if (res.ok) {
-      const data = await res.json();
-      if (!state.routine[day]) {
-        state.routine[day] = { title: day.charAt(0).toUpperCase() + day.slice(1), is_rest: false, exercises: [] };
-      }
-      state.routine[day].is_rest = false;
-      state.routine[day].exercises.push(data.exercise);
+    const exToAdd = res.ok ? (await res.json()).exercise : localFallbackEx;
 
-      const cacheKey = state.userEmail ? `gymtrack_routine_${state.userEmail}` : 'gymtrack_routine';
-      localStorage.setItem(cacheKey, JSON.stringify(state.routine));
-
-      closeModal('modal-add-manual');
-      document.getElementById('input-manual-name').value = '';
-
-      if (day === state.selectedDay) {
-        renderDayView();
-      } else {
-        selectDay(day);
-      }
-      fetchProgress();
-      playTick(700);
-    } else {
-      const err = await res.json();
-      alert(err.detail || "Erreur lors de l'ajout de l'exercice");
+    if (!state.routine[day]) {
+      state.routine[day] = { title: day.charAt(0).toUpperCase() + day.slice(1), is_rest: false, exercises: [] };
     }
+    state.routine[day].is_rest = false;
+    state.routine[day].exercises.push(exToAdd);
+    saveRoutineToLocalCache(state.routine);
+
+    closeModal('modal-add-manual');
+    document.getElementById('input-manual-name').value = '';
+
+    if (day === state.selectedDay) {
+      renderDayView();
+    } else {
+      selectDay(day);
+    }
+    fetchProgress();
+    showSaveStatus('Exercice ajouté ✓');
+    playTick(700);
   } catch (err) {
-    alert("Erreur de communication avec le serveur.");
+    if (!state.routine[day]) {
+      state.routine[day] = { title: day.charAt(0).toUpperCase() + day.slice(1), is_rest: false, exercises: [] };
+    }
+    state.routine[day].is_rest = false;
+    state.routine[day].exercises.push(localFallbackEx);
+    saveRoutineToLocalCache(state.routine);
+    closeModal('modal-add-manual');
+    renderDayView();
+    showSaveStatus('Ajouté en local ✓');
   }
 }
 
@@ -934,14 +1216,14 @@ async function submitAIImport() {
   const text = textInput ? textInput.value.trim() : '';
 
   if (!text) {
-    alert("Veuillez coller le texte de votre programme.");
+    alert('Veuillez coller le texte de votre programme.');
     return;
   }
 
   const btn = document.getElementById('btn-parse-ai');
   const btnText = document.getElementById('btn-parse-text');
   if (btn) btn.disabled = true;
-  if (btnText) btnText.textContent = "Analyse IA en cours...";
+  if (btnText) btnText.textContent = 'Analyse IA en cours...';
 
   try {
     const res = await fetch(getApiUrl('/api/ai/parse'), {
@@ -957,17 +1239,17 @@ async function submitAIImport() {
       const data = await res.json();
       if (data.routine) {
         state.routine = data.routine;
-        const cacheKey = state.userEmail ? `gymtrack_routine_${state.userEmail}` : 'gymtrack_routine';
-        localStorage.setItem(cacheKey, JSON.stringify(state.routine));
+        saveRoutineToLocalCache(state.routine);
         closeModal('modal-add-ai');
         textInput.value = '';
         renderDayView();
         fetchProgress();
+        showSaveStatus('Programme importé ✓');
         playTick(800);
       }
     } else {
       const err = await res.json();
-      alert(err.detail || "Erreur lors du traitement IA.");
+      alert(err.detail || 'Erreur lors du traitement IA.');
     }
   } catch (err) {
     alert("Erreur réseau lors de l'appel à l'IA.");
@@ -978,33 +1260,31 @@ async function submitAIImport() {
 }
 
 async function deleteExercise(dayKey, exerciseId) {
-  if (!confirm("Supprimer cet exercice de la routine ?")) return;
+  if (!confirm('Supprimer cet exercice de la routine ?')) return;
+
+  if (state.routine[dayKey] && state.routine[dayKey].exercises) {
+    state.routine[dayKey].exercises = state.routine[dayKey].exercises.filter(
+      ex => String(ex.id) !== String(exerciseId)
+    );
+    saveRoutineToLocalCache(state.routine);
+  }
+  renderDayView();
+  showSaveStatus('Supprimé ✓');
 
   try {
     const url = getApiUrl(`/api/routine/exercise/${dayKey}/${exerciseId}`);
-    const res = await fetch(url, {
+    await fetch(url, {
       method: 'DELETE',
       headers: getAuthHeaders()
     });
-
-    if (res.ok) {
-      if (state.routine[dayKey] && state.routine[dayKey].exercises) {
-        state.routine[dayKey].exercises = state.routine[dayKey].exercises.filter(
-          ex => String(ex.id) !== String(exerciseId)
-        );
-        const cacheKey = state.userEmail ? `gymtrack_routine_${state.userEmail}` : 'gymtrack_routine';
-        localStorage.setItem(cacheKey, JSON.stringify(state.routine));
-      }
-      renderDayView();
-      fetchProgress();
-    }
+    fetchProgress();
   } catch (err) {
-    console.warn("Erreur lors de la suppression:", err);
+    console.warn('Erreur lors de la suppression serveur:', err);
   }
 }
 
 // ==========================================
-// 11. RÉCAPITULATIF PROGRESSION
+// 12. RÉCAPITULATIF PROGRESSION
 // ==========================================
 
 function renderProgressStats() {
@@ -1017,7 +1297,7 @@ function renderProgressStats() {
 
   if (records.length === 0) {
     container.innerHTML = `
-      <p class="text-xs text-slate-400 py-2">
+      <p class="text-xs text-neutral-600 py-2">
         Ajustez vos charges au fil des séances pour voir votre progression s'afficher ici.
       </p>
     `;
@@ -1027,26 +1307,24 @@ function renderProgressStats() {
   const sorted = [...records].sort((a, b) => b.diff - a.diff);
 
   container.innerHTML = `
-    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
       ${sorted.map(r => {
-        let diffColor = 'text-slate-400';
-        let diffStr = `${r.diff} kg`;
+        let diffBadge = `<span class="text-[11px] font-display font-bold text-neutral-600">0 kg</span>`;
         if (r.diff > 0) {
-          diffColor = 'text-emerald-400 font-black';
-          diffStr = `+${r.diff} kg 🔥`;
+          diffBadge = `<span class="px-1.5 py-0.5 text-[10px] font-display font-extrabold bg-[#66D145] text-black border border-black">+${r.diff} kg</span>`;
         } else if (r.diff < 0) {
-          diffColor = 'text-amber-400 font-bold';
+          diffBadge = `<span class="px-1.5 py-0.5 text-[10px] font-display font-extrabold bg-[#FFD600] text-black border border-black">${r.diff} kg</span>`;
         }
 
         return `
-          <button onclick="onSelectExerciseFromSummary('${escapeHtml(r.exercise)}')" class="bg-[#172036] hover:bg-slate-800 border border-[#1e2c47] rounded-xl p-2.5 flex items-center justify-between text-xs text-left transition w-full">
+          <button onclick="onSelectExerciseFromSummary('${escapeHtml(r.exercise)}')" class="bg-white hover:bg-[#00B8F0] border-2 border-black p-3 flex items-center justify-between text-xs text-left transition w-full">
             <div class="truncate pr-2">
-              <span class="text-[10px] uppercase font-bold text-slate-500">${r.day}</span>
-              <p class="font-bold text-white truncate">${escapeHtml(r.exercise)}</p>
+              <span class="font-display text-[10px] uppercase font-bold text-neutral-600 block">${r.day}</span>
+              <p class="font-display font-extrabold text-black truncate text-sm">${escapeHtml(r.exercise)}</p>
             </div>
-            <div class="text-right whitespace-nowrap">
-              <span class="font-mono font-bold text-white">${r.current_weight} kg</span>
-              <p class="text-[10px] ${diffColor}">${diffStr}</p>
+            <div class="text-right whitespace-nowrap flex flex-col items-end gap-1">
+              <span class="font-display font-extrabold text-black text-sm">${r.current_weight} kg</span>
+              ${diffBadge}
             </div>
           </button>
         `;
@@ -1065,7 +1343,7 @@ function onSelectExerciseFromSummary(exerciseName) {
 }
 
 // ==========================================
-// 12. UTILITAIRES
+// 13. UTILITAIRES
 // ==========================================
 
 function escapeHtml(str) {
