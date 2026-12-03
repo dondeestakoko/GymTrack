@@ -79,4 +79,22 @@ parsed = groq_service.parse_workout_program(test_text)
 assert "days" in parsed and len(parsed["days"]) > 0
 print("[TEST 4 PASSE] Parseur IA operationnel.")
 
+# 6. Modification d'un exercice existant (nom, series, reps, poids, jour)
+added = database.add_exercise("mardi", "Dips test", 3, "10", 10.0, email=test_email)
+ex_id = added["exercise"]["id"]
+upd = database.update_exercise(
+    "mardi", ex_id, "Dips lestes", 5, "6-8", 20.0, new_day="samedi", email=test_email
+)
+assert upd["status"] == "success", "Modification echouee"
+assert upd["exercise"]["name"] == "Dips lestes"
+assert upd["exercise"]["sets"] == 5
+assert upd["exercise"]["reps"] == "6-8"
+assert upd["exercise"]["weight"] == 20.0
+assert upd["day"] == "samedi"
+r_check = database.get_routine(test_email)
+assert any(e["id"] == ex_id and e["name"] == "Dips lestes" for e in r_check["samedi"]["exercises"])
+assert not any(e["id"] == ex_id for e in r_check["mardi"]["exercises"])
+database.delete_exercise("samedi", ex_id, email=test_email)
+print("[TEST 5 PASSE] Modification d'exercice (nom, series, reps, poids, changement de jour) validee !")
+
 print("\n>>> TOUS LES TESTS SONT VALIDES A 100% ! <<<")

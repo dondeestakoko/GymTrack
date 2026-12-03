@@ -678,9 +678,14 @@ function renderExerciseCard(ex, dayKey) {
           </div>
         </div>
 
-        <button onclick="deleteExercise('${dayKey}', '${ex.id}')" class="w-8 h-8 border-2 border-black bg-white hover:bg-[#FF5722] hover:text-white flex items-center justify-center transition shrink-0" title="Supprimer">
-          <i data-lucide="trash-2" class="w-4 h-4"></i>
-        </button>
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button onclick="openEditExerciseModal('${dayKey}', '${ex.id}')" class="w-8 h-8 border-2 border-black bg-white hover:bg-[#FFD600] text-black flex items-center justify-center transition" title="Modifier l'exercice">
+            <i data-lucide="pencil" class="w-4 h-4"></i>
+          </button>
+          <button onclick="deleteExercise('${dayKey}', '${ex.id}')" class="w-8 h-8 border-2 border-black bg-white hover:bg-[#FF5722] hover:text-white flex items-center justify-center transition" title="Supprimer">
+            <i data-lucide="trash-2" class="w-4 h-4"></i>
+          </button>
+        </div>
       </div>
 
       <!-- Weight Control Footer -->
@@ -1256,6 +1261,129 @@ async function submitAIImport() {
   } finally {
     if (btn) btn.disabled = false;
     if (btnText) btnText.textContent = "Classer avec l'IA";
+  }
+}
+
+function openEditExerciseModal(dayKey, exerciseId) {
+  const dayData = state.routine[dayKey];
+  if (!dayData || !dayData.exercises) return;
+
+  const ex = dayData.exercises.find(e => String(e.id) === String(exerciseId));
+  if (!ex) return;
+
+  document.getElementById('edit-ex-id').value = ex.id;
+  document.getElementById('edit-ex-orig-day').value = dayKey;
+  document.getElementById('edit-ex-day').value = dayKey;
+  document.getElementById('edit-ex-name').value = ex.name || '';
+  document.getElementById('edit-ex-sets').value = ex.sets || 3;
+  document.getElementById('edit-ex-reps').value = ex.reps || '10';
+  document.getElementById('edit-ex-weight').value = ex.weight !== undefined ? ex.weight : 0;
+
+  openModal('modal-edit-exercise');
+  const nameInput = document.getElementById('edit-ex-name');
+  if (nameInput) nameInput.focus();
+  if (window.lucide) lucide.createIcons();
+}
+
+async function submitEditExercise() {
+  const exerciseId = document.getElementById('edit-ex-id').value;
+  const origDay = document.getElementById('edit-ex-orig-day').value;
+  const newDay = document.getElementById('edit-ex-day').value;
+  const name = document.getElementById('edit-ex-name').value.trim();
+  const sets = parseInt(document.getElementById('edit-ex-sets').value) || 3;
+  const reps = document.getElementById('edit-ex-reps').value.trim() || '10';
+  const weightVal = parseFloat(document.getElementById('edit-ex-weight').value);
+  const weight = isNaN(weightVal) || weightVal < 0 ? 0 : Math.round(weightVal * 10) / 10;
+
+  if (!name) {
+    alert("Veuillez entrer le nom de l'exercice.");
+    return;
+  }
+
+  // 1. Mise à jour locale immédiate
+  const origDayData = state.routine[origDay];
+  let exFound = null;
+  let exIdx = -1;
+  if (origDayData && origDayData.exercises) {
+    exIdx = origDayData.exercises.findIndex(e => String(e.id) === String(exerciseId));
+    if (exIdx !== -1) exFound = origDayData.exercises[exIdx];
+  }
+
+  if (exFound) {
+    const oldWeight = parseFloat(exFound.weight || 0);
+    exFound.name = name;
+    exFound.sets = sets;
+    exFound.reps = reps;
+    if (exFound.initial_weight === undefined) exFound.initial_weight = oldWeight;
+    exFound.weight = weight;
+
+    if (newDay !== origDay) {
+      origDayData.exercises.splice(exIdx, 1);
+      if (!state.routine[newDay]) {
+        state.routine[newDay] = { title: newDay.charAt(0).toUpperCase() + newDay.slice(1), is_rest: false, notes: '', exercises: [] };
+      }
+      state.routine[newDay].is_rest = false;
+      state.routine[newDay].exercises.push(exFound);
+    }
+
+    if (weight !== oldWeight) {
+      const normName = name.toLowerCase();
+      for (const d of DAYS_OF_WEEK) {
+        const dObj = state.routine[d.key];
+        if (dObj && dObj.exercises) {
+          for (const e of dObj.exercises) {
+            if (e.name.trim().toLowerCase() === normName) e.weight = weight;
+          }
+        }
+      }
+      appendLocalWeightHistory(name, weight);
+    }
+
+    saveRoutineToLocalCache(state.routine);
+  }
+
+  closeModal('modal-edit-exercise');
+
+  if (newDay !== state.selectedDay) {
+    selectDay(newDay);
+  } else {
+    renderDayView();
+  }
+  playTick(700);
+
+  // 2. Synchronisation vers le backend
+  try {
+    const res = await fetch(getApiUrl('/api/routine/exercise'), {
+      method: 'PUT',
+      headers: getAuthHeaders(),
+      body: JSON.stringify({
+        day: origDay,
+        exercise_id: exerciseId,
+        name,
+        sets,
+        reps,
+        weight,
+        new_day: newDay,
+        email: state.userEmail || null
+      })
+    });
+
+    if (res.ok) {
+      showSaveStatus('Modifié ✓');
+      fetchProgress();
+    } else if (res.status === 404) {
+      await fetch(getApiUrl('/api/routine'), {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify(state.routine)
+      });
+      showSaveStatus('Modifié ✓');
+    } else {
+      showSaveStatus('Modifié en local ✓');
+    }
+  } catch (err) {
+    console.warn('Erreur réseau lors de la modification:', err);
+    showSaveStatus('Modifié en local ✓');
   }
 }
 

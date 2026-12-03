@@ -74,6 +74,16 @@ class AddExerciseRequest(BaseModel):
     weight: Optional[float] = 20.0
     email: Optional[str] = None
 
+class UpdateExerciseRequest(BaseModel):
+    day: str
+    exercise_id: str
+    name: str
+    sets: Optional[int] = 3
+    reps: Optional[str] = "10"
+    weight: Optional[float] = 20.0
+    new_day: Optional[str] = None
+    email: Optional[str] = None
+
 class UpdateWeightRequest(BaseModel):
     day: str
     exercise_id: str
@@ -179,6 +189,30 @@ def add_routine_exercise(
     if not req.name.strip():
         raise HTTPException(status_code=400, detail="Le nom de l'exercice est obligatoire.")
     return database.add_exercise(req.day, req.name, req.sets or 3, req.reps or "10", req.weight or 0.0, req.email)
+
+@app.put("/api/routine/exercise")
+def update_routine_exercise(
+    req: UpdateExerciseRequest,
+    authorization: Optional[str] = Header(None),
+    token: Optional[str] = None
+):
+    auth_token = extract_token(authorization, token)
+    enforce_access(req.email, auth_token)
+    if not req.name.strip():
+        raise HTTPException(status_code=400, detail="Le nom de l'exercice est obligatoire.")
+    res = database.update_exercise(
+        req.day,
+        req.exercise_id,
+        req.name,
+        req.sets or 3,
+        req.reps or "10",
+        req.weight if req.weight is not None else 0.0,
+        new_day=req.new_day,
+        email=req.email,
+    )
+    if "error" in res:
+        raise HTTPException(status_code=404, detail=res["error"])
+    return res
 
 @app.put("/api/routine/weight")
 def update_weight(

@@ -443,6 +443,71 @@ Mercredi : Dos & Biceps
     </div>
   </div>
 
+  <!-- ========================================== -->
+  <!-- MODAL: MODIFIER UN EXERCICE EXISTANT       -->
+  <!-- ========================================== -->
+  <div id="modal-edit-exercise" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 modal-backdrop">
+    <div class="bg-white border-2 border-black c40-shadow-lg max-w-sm w-full overflow-hidden">
+      <div class="bg-[#FFD600] border-b-2 border-black px-5 py-3.5 flex items-center justify-between">
+        <div class="flex items-center gap-2">
+          <i data-lucide="pencil" class="w-4 h-4 text-black"></i>
+          <h3 class="font-display font-extrabold text-black text-sm uppercase tracking-wider">Modifier l'exercice</h3>
+        </div>
+        <button onclick="closeModal('modal-edit-exercise')" class="w-7 h-7 border-2 border-black bg-white hover:bg-black hover:text-white flex items-center justify-center transition">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+
+      <div class="p-5 space-y-3">
+        <input type="hidden" id="edit-ex-id">
+        <input type="hidden" id="edit-ex-orig-day">
+
+        <div>
+          <label class="block font-display text-[11px] font-bold uppercase tracking-wider text-black mb-1">Jour de la routine</label>
+          <select id="edit-ex-day" class="c40-input w-full px-3 py-2 text-xs font-bold">
+            <option value="lundi">Lundi</option>
+            <option value="mardi">Mardi</option>
+            <option value="mercredi">Mercredi</option>
+            <option value="jeudi">Jeudi</option>
+            <option value="vendredi">Vendredi</option>
+            <option value="samedi">Samedi</option>
+            <option value="dimanche">Dimanche</option>
+          </select>
+        </div>
+
+        <div>
+          <label class="block font-display text-[11px] font-bold uppercase tracking-wider text-black mb-1">Nom de l'exercice</label>
+          <input type="text" id="edit-ex-name" placeholder="Ex: Développé couché" class="c40-input w-full px-3 py-2 text-xs font-bold">
+        </div>
+
+        <div class="grid grid-cols-2 gap-2">
+          <div>
+            <label class="block font-display text-[11px] font-bold uppercase tracking-wider text-black mb-1">Séries</label>
+            <input type="number" id="edit-ex-sets" value="4" min="1" max="20" class="c40-input w-full px-3 py-2 text-xs text-center font-bold">
+          </div>
+          <div>
+            <label class="block font-display text-[11px] font-bold uppercase tracking-wider text-black mb-1">Répétitions</label>
+            <input type="text" id="edit-ex-reps" value="8-10" class="c40-input w-full px-3 py-2 text-xs text-center font-bold">
+          </div>
+        </div>
+
+        <div>
+          <label class="block font-display text-[11px] font-bold uppercase tracking-wider text-black mb-1">Charge actuelle (kg)</label>
+          <input type="number" step="0.5" min="0" id="edit-ex-weight" value="60" class="c40-input w-full px-3 py-2 text-xs text-center font-extrabold font-mono">
+        </div>
+
+        <div class="flex gap-2 pt-2">
+          <button onclick="submitEditExercise()" class="c40-btn-black flex-1 py-2.5 text-xs">
+            Enregistrer
+          </button>
+          <button onclick="closeModal('modal-edit-exercise')" class="c40-btn px-4 py-2.5 text-xs">
+            Annuler
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- App Core Logic -->
   <script src="/static/app.js"></script>
   <script>

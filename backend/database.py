@@ -586,6 +586,95 @@ def delete_exercise(day_key: str, exercise_id: str, email: Optional[str] = None)
     return {"status": "success"}
 
 
+def update_exercise(
+    day_key: str,
+    exercise_id: str,
+    name: str,
+    sets: int,
+    reps: str,
+    weight: float,
+    new_day: Optional[str] = None,
+    email: Optional[str] = None,
+) -> Dict[str, Any]:
+    routine = get_routine(email)
+    day_key = day_key.lower().strip()
+    target_day = (new_day or day_key).lower().strip()
+
+    if day_key not in routine:
+        return {"error": f"Jour {day_key} introuvable"}
+
+    ex_found = None
+    ex_idx = -1
+    for idx, ex in enumerate(routine[day_key].get("exercises", [])):
+        if str(ex.get("id")) == str(exercise_id):
+            ex_found = ex
+            ex_idx = idx
+            break
+
+    if not ex_found:
+        return {"error": f"Exercice {exercise_id} introuvable"}
+
+    old_name = ex_found.get("name", "").strip()
+    old_weight = float(ex_found.get("weight", 0) or 0)
+    clean_name = name.strip()
+    new_weight = float(weight)
+
+    ex_found["name"] = clean_name
+    ex_found["sets"] = int(sets)
+    ex_found["reps"] = str(reps).strip()
+    if "initial_weight" not in ex_found:
+        ex_found["initial_weight"] = old_weight
+    ex_found["weight"] = new_weight
+
+    # Move exercise to another day if requested
+    if target_day != day_key:
+        routine[day_key]["exercises"].pop(ex_idx)
+        if target_day not in routine:
+            routine[target_day] = {"title": target_day.capitalize(), "is_rest": False, "notes": "", "exercises": []}
+        routine[target_day]["is_rest"] = False
+        routine[target_day]["exercises"].append(ex_found)
+
+    # Sync weight across other days with the same exercise name if weight changed
+    if new_weight != old_weight:
+        norm_name = clean_name.lower()
+        for d_k, d_data in routine.items():
+            for e in d_data.get("exercises", []):
+                if e.get("name", "").strip().lower() == norm_name:
+                    e["weight"] = new_weight
+
+    save_routine(routine, email)
+
+    clean_email = (email or "").strip().lower()
+    db = get_db()
+    try:
+        # Preserve chart history if exercise was renamed
+        if old_name and clean_name and old_name.lower() != clean_name.lower():
+            if clean_email:
+                db.execute(
+                    "UPDATE weight_history SET exercise_name = ? WHERE LOWER(exercise_name) = ? AND user_email = ?",
+                    (clean_name, old_name.lower(), clean_email),
+                )
+            else:
+                db.execute(
+                    "UPDATE weight_history SET exercise_name = ? WHERE LOWER(exercise_name) = ? AND user_email = ''",
+                    (clean_name, old_name.lower()),
+                )
+
+        if new_weight != old_weight:
+            db.execute(
+                """
+                INSERT INTO weight_history (id, exercise_name, day_key, weight, recorded_at, user_email)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (str(uuid.uuid4()), clean_name, target_day, new_weight, datetime.now().isoformat(), clean_email),
+            )
+        db.commit()
+    finally:
+        db.close()
+
+    return {"status": "success", "exercise": ex_found, "day": target_day}
+
+
 def get_progress_stats(email: Optional[str] = None) -> Dict[str, Any]:
     routine = get_routine(email)
     total_exercises = 0
