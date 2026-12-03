@@ -44,8 +44,36 @@
         <span class="font-display text-[11px] sm:text-xs font-bold tracking-[0.14em] text-black">TRACK</span>
       </button>
 
+      <!-- Interactive Water Cup Cell (placed right between GYMTRACK and Texte IA) -->
+      <div class="flex items-center justify-center md:border-r-2 border-black px-2.5 sm:px-4 gap-1.5 flex-1 md:flex-none">
+        <button id="btn-water-cup" onclick="addWaterGlass()" class="flex items-center gap-2 px-2 py-1.5 hover:bg-[#E0F7FF] border-2 border-transparent hover:border-black transition group" title="Cliquez pour boire un verre (+250 ml)">
+          <svg id="water-cup-svg" viewBox="0 0 28 32" class="w-6 h-7 shrink-0" aria-hidden="true">
+            <defs>
+              <clipPath id="cup-inner-clip">
+                <polygon points="4,4 24,4 21,29 7,29"/>
+              </clipPath>
+            </defs>
+            <!-- Cup interior background -->
+            <polygon points="4,4 24,4 21,29 7,29" fill="#FFFFFF"/>
+            <!-- Rising water fill -->
+            <rect id="water-fill-rect" x="3" y="29" width="22" height="0" fill="#00B8F0" clip-path="url(#cup-inner-clip)"/>
+            <!-- Crisp C40 cup outline -->
+            <polygon points="4,4 24,4 21,29 7,29" fill="none" stroke="#000000" stroke-width="2.2" stroke-linejoin="miter"/>
+            <!-- Rim highlight -->
+            <line x1="2.5" y1="4" x2="25.5" y2="4" stroke="#000000" stroke-width="2.2"/>
+          </svg>
+          <div class="flex flex-col items-start leading-tight">
+            <span id="water-counter-label" class="font-display text-xs font-extrabold text-black">0.0L</span>
+            <span id="water-glasses-label" class="font-display text-[9px] font-bold uppercase tracking-wider text-neutral-600">0/10 verres</span>
+          </div>
+        </button>
+        <button id="btn-water-undo" onclick="removeWaterGlass()" class="hidden w-6 h-6 border-2 border-black bg-white hover:bg-black hover:text-white font-display font-extrabold text-xs flex items-center justify-center transition" title="Retirer un verre (-250 ml)">
+          −
+        </button>
+      </div>
+
       <!-- Center Navigation Links -->
-      <nav class="hidden md:flex items-center justify-center gap-7 px-6 flex-1">
+      <nav class="hidden md:flex items-center justify-center gap-6 px-4 flex-1">
         <button id="nav-tab-routine" onclick="switchMainTab('routine')" class="font-display text-xs font-bold uppercase tracking-wider pb-1 border-b-2 border-black text-black transition">
           Séance du jour
         </button>
@@ -55,6 +83,10 @@
         <button onclick="openModal('modal-add-ai')" class="font-display text-xs font-bold uppercase tracking-wider pb-1 border-b-2 border-transparent text-neutral-600 hover:text-black transition flex items-center gap-1.5">
           <i data-lucide="sparkles" class="w-3.5 h-3.5"></i>
           <span>Texte IA</span>
+        </button>
+        <button onclick="openShareModal()" class="font-display text-xs font-bold uppercase tracking-wider pb-1 border-b-2 border-transparent text-neutral-600 hover:text-black transition flex items-center gap-1.5">
+          <i data-lucide="share-2" class="w-3.5 h-3.5"></i>
+          <span>Partager</span>
         </button>
         <button onclick="openModal('modal-add-manual')" class="font-display text-xs font-bold uppercase tracking-wider pb-1 border-b-2 border-transparent text-neutral-600 hover:text-black transition flex items-center gap-1">
           <i data-lucide="plus" class="w-3.5 h-3.5"></i>
@@ -171,14 +203,18 @@
               JOUR DE LA SEMAINE
             </span>
           </div>
-          <div class="flex items-center gap-2">
+          <div class="flex flex-wrap items-center gap-2">
+            <button onclick="openShareModal()" class="c40-btn px-3 py-1.5 text-[11px] flex items-center gap-1.5">
+              <i data-lucide="share-2" class="w-3.5 h-3.5"></i>
+              <span>Partager / Exporter</span>
+            </button>
             <button onclick="openModal('modal-add-ai')" class="c40-btn px-3 py-1.5 text-[11px] flex items-center gap-1.5">
               <i data-lucide="sparkles" class="w-3.5 h-3.5"></i>
               <span>Importer IA</span>
             </button>
             <button onclick="openAddModalForCurrentDay()" class="c40-btn-cyan px-3 py-1.5 text-[11px] flex items-center gap-1">
               <i data-lucide="plus" class="w-3.5 h-3.5"></i>
-              <span>Ajouter un exercice</span>
+              <span>Ajouter</span>
             </button>
           </div>
         </div>
@@ -504,6 +540,97 @@ Mercredi : Dos & Biceps
             Annuler
           </button>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================== -->
+  <!-- MODAL: PARTAGER & EXPORTER LA ROUTINE      -->
+  <!-- ========================================== -->
+  <div id="modal-share" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 modal-backdrop">
+    <div class="bg-white border-2 border-black c40-shadow-lg max-w-md w-full overflow-hidden">
+      <div class="bg-[#00B8F0] border-b-2 border-black px-5 py-3.5 flex items-center justify-between">
+        <div class="flex items-center gap-2">
+          <i data-lucide="share-2" class="w-4 h-4 text-black"></i>
+          <h3 class="font-display font-extrabold text-black text-sm uppercase tracking-wider">Partager &amp; Exporter</h3>
+        </div>
+        <button onclick="closeModal('modal-share')" class="w-7 h-7 border-2 border-black bg-white hover:bg-black hover:text-white flex items-center justify-center transition">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+
+      <div class="p-5 space-y-5">
+        <!-- 1. Lien direct de partage -->
+        <div class="space-y-2">
+          <label class="block font-display text-[11px] font-extrabold uppercase tracking-wider text-black">
+            1. Lien direct à partager
+          </label>
+          <p class="text-xs text-neutral-600">
+            Créez un lien unique pour qu'un ami puisse ouvrir et importer votre routine en 1 clic dans son GymTrack.
+          </p>
+          <div id="share-link-box" class="hidden flex items-stretch gap-2">
+            <input type="text" id="share-link-input" readonly class="c40-input flex-1 px-3 py-2 text-xs font-mono bg-[#F5F5F5]">
+            <button onclick="copyShareLink()" class="c40-btn-cyan px-3 py-2 text-xs shrink-0">
+              Copier
+            </button>
+          </div>
+          <button id="btn-generate-share-link" onclick="generateShareLink()" class="c40-btn-black w-full py-2.5 text-xs flex items-center justify-center gap-1.5">
+            <i data-lucide="link" class="w-3.5 h-3.5"></i>
+            <span id="btn-share-link-text">Générer un lien de partage</span>
+          </button>
+        </div>
+
+        <!-- 2. Exporter les données -->
+        <div class="border-t-2 border-black pt-4 space-y-2.5">
+          <label class="block font-display text-[11px] font-extrabold uppercase tracking-wider text-black">
+            2. Exporter votre programme
+          </label>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <button onclick="copyRoutineAsText()" class="c40-btn py-2 px-2.5 text-[11px] flex items-center justify-center gap-1.5">
+              <i data-lucide="copy" class="w-3.5 h-3.5"></i>
+              <span>Copier texte</span>
+            </button>
+            <button onclick="downloadRoutineTxt()" class="c40-btn-cyan py-2 px-2.5 text-[11px] flex items-center justify-center gap-1.5">
+              <i data-lucide="file-text" class="w-3.5 h-3.5"></i>
+              <span>Fichier .TXT</span>
+            </button>
+            <button onclick="downloadRoutineJson()" class="c40-btn py-2 px-2.5 text-[11px] flex items-center justify-center gap-1.5">
+              <i data-lucide="download" class="w-3.5 h-3.5"></i>
+              <span>Backup .JSON</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================== -->
+  <!-- MODAL: APERÇU & IMPORT D'UN LIEN PARTAGÉ   -->
+  <!-- ========================================== -->
+  <div id="modal-shared-import" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 modal-backdrop">
+    <div class="bg-white border-2 border-black c40-shadow-lg max-w-lg w-full overflow-hidden max-h-[85vh] flex flex-col">
+      <div class="bg-[#66D145] border-b-2 border-black px-5 py-3.5 flex items-center justify-between shrink-0">
+        <div class="flex items-center gap-2">
+          <i data-lucide="download" class="w-4 h-4 text-black"></i>
+          <h3 id="shared-import-title" class="font-display font-extrabold text-black text-sm uppercase tracking-wider">Programme partagé</h3>
+        </div>
+        <button onclick="closeSharedImportModal()" class="w-7 h-7 border-2 border-black bg-white hover:bg-black hover:text-white flex items-center justify-center transition">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+
+      <div id="shared-import-preview" class="p-5 space-y-3 overflow-y-auto flex-1 text-xs">
+        <!-- Rendered dynamically -->
+      </div>
+
+      <div class="border-t-2 border-black p-4 bg-[#F5F5F5] flex gap-2 shrink-0">
+        <button onclick="confirmImportSharedRoutine()" class="c40-btn-cyan flex-1 py-2.5 text-xs flex items-center justify-center gap-1.5">
+          <i data-lucide="check" class="w-4 h-4"></i>
+          <span>Importer ce programme dans mon GymTrack</span>
+        </button>
+        <button onclick="closeSharedImportModal()" class="c40-btn px-4 py-2.5 text-xs">
+          Ignorer
+        </button>
       </div>
     </div>
   </div>

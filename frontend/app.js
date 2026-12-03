@@ -39,7 +39,10 @@ const state = {
   chartInstance: null,
   syncDebounceTimers: {},
   saveBadgeTimeout: null,
-  isGeneratingAI: false
+  isGeneratingAI: false,
+  water: { glasses: 0, goal_glasses: 10, date: '' },
+  waterDebounceTimer: null,
+  pendingSharedRoutine: null
 };
 
 // Nettoyer les anciens caches locaux de routine/historique (les données vivent uniquement sur la DB en ligne)
@@ -120,6 +123,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   await checkServerHealth();
   await fetchRoutine();
   await fetchProgress();
+  await fetchWater();
+  await checkSharedLinkInUrl();
 
   if (window.lucide) lucide.createIcons();
 });
@@ -347,6 +352,7 @@ async function loginUser() {
 
       await fetchRoutine();
       await fetchProgress();
+      await fetchWater();
       showSaveStatus('Connecté ✓');
       playTick(700);
     } else {
@@ -393,6 +399,7 @@ async function registerUser() {
       // Le nouveau compte démarre VIDE sur la base en ligne avec les suggestions IA
       await fetchRoutine();
       await fetchProgress();
+      await fetchWater();
       showSaveStatus('Compte créé ✓');
       playTick(800);
     } else {
@@ -423,6 +430,7 @@ async function logoutUser() {
 
   await fetchRoutine();
   await fetchProgress();
+  await fetchWater();
   playTick(400);
 }
 
@@ -1413,4 +1421,354 @@ function escapeHtml(str) {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#039;');
+}
+
+// ==========================================
+// 13. HYDRATATION — VERRE D'EAU INTERACTIF
+// ==========================================
+
+function getLocalDateStr() {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+async function fetchWater() {
+  const todayStr = getLocalDateStr();
+  try {
+    const res = await fetch(getApiUrl(`/api/water?date=${encodeURIComponent(todayStr)}`), {
+      headers: getAuthHeaders()
+    });
+    if (res.ok) {
+      const data = await res.json();
+      state.water = {
+        glasses: data.glasses || 0,
+        goal_glasses: data.goal_glasses || 10,
+        date: data.date || todayStr
+      };
+      renderWaterCup();
+    }
+  } catch (err) {
+    console.warn('Erreur chargement eau:', err);
+  }
+}
+
+function renderWaterCup() {
+  const fillRect = document.getElementById('water-fill-rect');
+  const counterEl = document.getElementById('water-counter-label');
+  const glassesEl = document.getElementById('water-glasses-label');
+  const undoBtn = document.getElementById('btn-water-undo');
+
+  const glasses = state.water.glasses || 0;
+  const goal = state.water.goal_glasses || 10;
+  const liters = ((glasses * 250) / 1000).toFixed(2).replace(/\.?0+$/, '');
+  const reached = glasses >= goal;
+
+  if (fillRect) {
+    const pct = Math.min(1, glasses / goal);
+    const maxH = 25; // y=4 to y=29 inside SVG cup
+    const fillH = Math.round(pct * maxH * 10) / 10;
+    const fillY = Math.round((29 - fillH) * 10) / 10;
+    fillRect.setAttribute('y', String(fillY));
+    fillRect.setAttribute('height', String(fillH));
+    fillRect.setAttribute('fill', reached ? '#66D145' : '#00B8F0');
+  }
+
+  if (counterEl) {
+    counterEl.textContent = reached ? `${liters}L ✓` : `${liters || '0'}L`;
+  }
+
+  if (glassesEl) {
+    glassesEl.textContent = `${glasses}/${goal} verres`;
+  }
+
+  if (undoBtn) {
+    if (glasses > 0) {
+      undoBtn.classList.remove('hidden');
+    } else {
+      undoBtn.classList.add('hidden');
+    }
+  }
+}
+
+function animateWaterSplash() {
+  const svg = document.getElementById('water-cup-svg');
+  if (!svg) return;
+  svg.classList.remove('water-splash');
+  void svg.offsetWidth; // trigger reflow
+  svg.classList.add('water-splash');
+}
+
+function addWaterGlass() {
+  const goal = state.water.goal_glasses || 10;
+  state.water.glasses = Math.min(40, (state.water.glasses || 0) + 1);
+  animateWaterSplash();
+  renderWaterCup();
+  triggerHaptic(12);
+  playTick(Math.min(960, 420 + state.water.glasses * 40));
+
+  if (state.water.glasses === goal) {
+    showSaveStatus('Objectif eau atteint ✓');
+  }
+  syncWaterToDB();
+}
+
+function removeWaterGlass() {
+  if ((state.water.glasses || 0) <= 0) return;
+  state.water.glasses = Math.max(0, state.water.glasses - 1);
+  renderWaterCup();
+  triggerHaptic(8);
+  playTick(340);
+  syncWaterToDB();
+}
+
+function syncWaterToDB() {
+  if (state.waterDebounceTimer) clearTimeout(state.waterDebounceTimer);
+  const todayStr = getLocalDateStr();
+  state.waterDebounceTimer = setTimeout(async () => {
+    try {
+      const res = await fetch(getApiUrl('/api/water'), {
+        method: 'PUT',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({
+          glasses: state.water.glasses,
+          goal_glasses: state.water.goal_glasses || 10,
+          date: todayStr,
+          email: state.userEmail || null
+        })
+      });
+      if (res.ok && state.water.glasses !== (state.water.goal_glasses || 10)) {
+        showSaveStatus('Eau enregistrée ✓');
+      }
+    } catch (err) {
+      console.warn('Erreur sauvegarde eau:', err);
+    }
+  }, 300);
+}
+
+// ==========================================
+// 14. PARTAGE (LIEN DIRECT) & EXPORT
+// ==========================================
+
+function openShareModal() {
+  const linkBox = document.getElementById('share-link-box');
+  if (linkBox) linkBox.classList.add('hidden');
+  openModal('modal-share');
+  if (window.lucide) lucide.createIcons();
+}
+
+async function generateShareLink() {
+  const btn = document.getElementById('btn-generate-share-link');
+  const btnText = document.getElementById('btn-share-link-text');
+  if (btn) btn.disabled = true;
+  if (btnText) btnText.textContent = 'Création du lien...';
+
+  try {
+    const title = state.userEmail
+      ? `Routine de ${state.userEmail.split('@')[0]}`
+      : 'Programme GymTrack';
+
+    const res = await fetch(getApiUrl('/api/share'), {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify({
+        title,
+        email: state.userEmail || null
+      })
+    });
+
+    if (res.ok) {
+      const data = await res.json();
+      const shareUrl = `${window.location.origin}/?share=${encodeURIComponent(data.share_id)}`;
+      const input = document.getElementById('share-link-input');
+      const box = document.getElementById('share-link-box');
+      if (input) input.value = shareUrl;
+      if (box) box.classList.remove('hidden');
+
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(shareUrl).catch(() => {});
+      }
+      showSaveStatus('Lien copié ✓');
+      playTick(720);
+    } else {
+      alert('Impossible de générer le lien de partage.');
+    }
+  } catch (err) {
+    alert('Erreur réseau lors de la création du lien.');
+  } finally {
+    if (btn) btn.disabled = false;
+    if (btnText) btnText.textContent = 'Générer un nouveau lien';
+  }
+}
+
+function copyShareLink() {
+  const input = document.getElementById('share-link-input');
+  if (!input || !input.value) return;
+  input.select();
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(input.value).then(() => {
+      showSaveStatus('Lien copié ✓');
+      playTick(680);
+    }).catch(() => {
+      document.execCommand('copy');
+      showSaveStatus('Lien copié ✓');
+    });
+  } else {
+    document.execCommand('copy');
+    showSaveStatus('Lien copié ✓');
+  }
+}
+
+function formatRoutineAsText() {
+  const lines = ['=== MON PROGRAMME GYMTRACK ===', ''];
+  for (const d of DAYS_OF_WEEK) {
+    const dayData = state.routine[d.key];
+    if (!dayData) continue;
+    lines.push((dayData.title || d.label).toUpperCase());
+    if (dayData.notes) lines.push(dayData.notes);
+    const exs = dayData.exercises || [];
+    if (dayData.is_rest && exs.length === 0) {
+      lines.push('Repos & récupération');
+    } else if (exs.length === 0) {
+      lines.push('Aucun exercice');
+    } else {
+      exs.forEach((ex, i) => {
+        const w = parseFloat(ex.weight || 0);
+        const wStr = w > 0 ? ` — ${w} kg` : '';
+        lines.push(`${i + 1}. ${ex.name} — ${ex.sets || 3} x ${ex.reps || 10}${wStr}`);
+      });
+    }
+    lines.push('');
+  }
+  return lines.join('\n').trim();
+}
+
+function copyRoutineAsText() {
+  const text = formatRoutineAsText();
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(() => {
+      showSaveStatus('Texte copié ✓');
+      playTick(680);
+    }).catch(() => alert('Copie impossible sur ce navigateur.'));
+  } else {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand('copy');
+    document.body.removeChild(ta);
+    showSaveStatus('Texte copié ✓');
+  }
+}
+
+function triggerFileDownload(filename, content, mimeType) {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+function downloadRoutineTxt() {
+  triggerFileDownload('gymtrack-routine.txt', formatRoutineAsText(), 'text/plain;charset=utf-8');
+  showSaveStatus('Export .TXT ✓');
+  playTick(680);
+}
+
+function downloadRoutineJson() {
+  const payload = {
+    app: 'GymTrack',
+    exported_at: new Date().toISOString(),
+    routine: state.routine
+  };
+  triggerFileDownload('gymtrack-routine.json', JSON.stringify(payload, null, 2), 'application/json;charset=utf-8');
+  showSaveStatus('Export .JSON ✓');
+  playTick(680);
+}
+
+async function checkSharedLinkInUrl() {
+  const params = new URLSearchParams(window.location.search);
+  const shareId = params.get('share');
+  if (!shareId) return;
+
+  try {
+    const res = await fetch(`/api/share/${encodeURIComponent(shareId)}`);
+    if (!res.ok) {
+      showSaveStatus('Lien de partage invalide', true);
+      return;
+    }
+    const data = await res.json();
+    state.pendingSharedRoutine = data.routine;
+
+    const titleEl = document.getElementById('shared-import-title');
+    if (titleEl) titleEl.textContent = data.title || 'Programme partagé';
+
+    const previewEl = document.getElementById('shared-import-preview');
+    if (previewEl) {
+      previewEl.innerHTML = DAYS_OF_WEEK.map(d => {
+        const dObj = data.routine[d.key];
+        if (!dObj) return '';
+        const exs = dObj.exercises || [];
+        return `
+          <div class="border-2 border-black p-3 bg-white space-y-1.5">
+            <div class="font-display font-extrabold uppercase text-black text-xs">${escapeHtml(dObj.title || d.label)}</div>
+            ${exs.length === 0
+              ? `<p class="text-[11px] text-neutral-600">${dObj.is_rest ? 'Jour de repos' : 'Aucun exercice'}</p>`
+              : `<ul class="space-y-1">${exs.map(e => `
+                  <li class="flex items-center justify-between text-[11px] border-t border-neutral-200 pt-1">
+                    <span class="font-bold text-black">${escapeHtml(e.name)}</span>
+                    <span class="font-display text-neutral-700">${e.sets || 3}×${escapeHtml(String(e.reps || 10))} · ${e.weight || 0} kg</span>
+                  </li>
+                `).join('')}</ul>`
+            }
+          </div>
+        `;
+      }).join('');
+    }
+
+    openModal('modal-shared-import');
+    if (window.lucide) lucide.createIcons();
+  } catch (err) {
+    console.warn('Erreur lecture lien partagé:', err);
+  }
+}
+
+function closeSharedImportModal() {
+  state.pendingSharedRoutine = null;
+  closeModal('modal-shared-import');
+  // Nettoyer ?share=... de l'URL
+  const url = new URL(window.location.href);
+  url.searchParams.delete('share');
+  window.history.replaceState({}, '', url.toString());
+}
+
+async function confirmImportSharedRoutine() {
+  if (!state.pendingSharedRoutine) return;
+
+  try {
+    const res = await fetch(getApiUrl('/api/routine'), {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(state.pendingSharedRoutine)
+    });
+
+    if (res.ok) {
+      state.routine = state.pendingSharedRoutine;
+      closeSharedImportModal();
+      renderDayView();
+      await fetchProgress();
+      showSaveStatus('Programme importé ✓');
+      playTick(820);
+    } else {
+      alert("Erreur lors de l'importation du programme partagé.");
+    }
+  } catch (err) {
+    alert('Erreur réseau.');
+  }
 }

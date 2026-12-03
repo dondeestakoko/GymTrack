@@ -279,6 +279,15 @@ def init_db():
             if "user_email" not in cols:
                 db.execute("ALTER TABLE weight_history ADD COLUMN user_email TEXT DEFAULT ''")
 
+        db.execute("""
+        CREATE TABLE IF NOT EXISTS shared_routines (
+            id TEXT PRIMARY KEY,
+            title TEXT NOT NULL,
+            routine_json TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        """)
+
         db.commit()
 
         # Seed default routine if missing
@@ -779,4 +788,125 @@ def get_exercise_history(exercise_name: str, email: Optional[str] = None) -> Dic
         "current_weight": current_w,
         "diff": diff,
         "history": points,
+    }
+
+
+# --- Shareable Workout Links ---
+
+def create_shared_routine(routine_data: Dict[str, Any], title: str = "Programme GymTrack") -> Dict[str, Any]:
+    share_id = secrets.token_urlsafe(6).replace("-", "").replace("_", "")[:8].lower()
+    now_iso = datetime.now().isoformat()
+    db = get_db()
+    try:
+        db.execute(
+            """
+            INSERT INTO shared_routines (id, title, routine_json, created_at)
+            VALUES (?, ?, ?, ?)
+            """,
+            (share_id, title.strip() or "Programme GymTrack", json.dumps(routine_data), now_iso),
+        )
+        db.commit()
+    finally:
+        db.close()
+    return {"share_id": share_id, "title": title, "created_at": now_iso}
+
+
+def get_shared_routine(share_id: str) -> Optional[Dict[str, Any]]:
+    clean_id = (share_id or "").strip().lower()
+    if not clean_id:
+        return None
+    db = get_db()
+    try:
+        db.execute("SELECT id, title, routine_json, created_at FROM shared_routines WHERE id = ?", (clean_id,))
+        row = db.fetchone_dict()
+    finally:
+        db.close()
+
+    if not row:
+        return None
+    try:
+        routine = json.loads(row["routine_json"])
+    except Exception:
+        return None
+    return {
+        "id": row["id"],
+        "title": row["title"],
+        "routine": routine,
+        "created_at": row["created_at"],
+    }
+
+
+# --- Daily Water Tracking ---
+
+def _water_key(day_str: str, email: Optional[str] = None) -> str:
+    owner = email.strip().lower() if (email and email.strip()) else "guest"
+    return f"water:{owner}:{day_str}"
+
+
+def get_water_intake(day_str: Optional[str] = None, email: Optional[str] = None) -> Dict[str, Any]:
+    day = (day_str or datetime.now().strftime("%Y-%m-%d")).strip()
+    key = _water_key(day, email)
+    db = get_db()
+    try:
+        db.execute("SELECT value FROM user_settings WHERE key = ?", (key,))
+        row = db.fetchone_dict()
+    finally:
+        db.close()
+
+    if row:
+        try:
+            data = json.loads(row["value"])
+            glasses = max(0, int(data.get("glasses", 0)))
+            goal_glasses = max(1, int(data.get("goal_glasses", 10)))
+            return {
+                "date": day,
+                "glasses": glasses,
+                "ml": glasses * 250,
+                "goal_glasses": goal_glasses,
+                "goal_ml": goal_glasses * 250,
+            }
+        except Exception:
+            pass
+
+    return {
+        "date": day,
+        "glasses": 0,
+        "ml": 0,
+        "goal_glasses": 10,
+        "goal_ml": 2500,
+    }
+
+
+def set_water_intake(
+    glasses: int,
+    day_str: Optional[str] = None,
+    goal_glasses: int = 10,
+    email: Optional[str] = None,
+) -> Dict[str, Any]:
+    day = (day_str or datetime.now().strftime("%Y-%m-%d")).strip()
+    clean_glasses = max(0, min(40, int(glasses)))
+    clean_goal = max(1, min(30, int(goal_glasses)))
+    payload = {"glasses": clean_glasses, "goal_glasses": clean_goal}
+    key = _water_key(day, email)
+
+    db = get_db()
+    try:
+        db.execute(
+            """
+            INSERT INTO user_settings (key, value)
+            VALUES (?, ?)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value
+            """,
+            (key, json.dumps(payload)),
+        )
+        db.commit()
+    finally:
+        db.close()
+
+    return {
+        "date": day,
+        "glasses": clean_glasses,
+        "ml": clean_glasses * 250,
+        "goal_glasses": clean_goal,
+        "goal_ml": clean_goal * 250,
     }

@@ -71,6 +71,16 @@ class GenerateRoutineRequest(BaseModel):
     preset: Optional[str] = None
     email: Optional[str] = None
 
+class CreateShareRequest(BaseModel):
+    title: Optional[str] = "Programme GymTrack"
+    email: Optional[str] = None
+
+class UpdateWaterRequest(BaseModel):
+    glasses: int
+    date: Optional[str] = None
+    goal_glasses: Optional[int] = 10
+    email: Optional[str] = None
+
 class AddExerciseRequest(BaseModel):
     day: str
     name: str
@@ -341,6 +351,55 @@ def generate_ai_routine(
         "generated_by": generated.get("generated_by", "groq_ai"),
         "routine": routine,
     }
+
+# --- Partage & Export ---
+
+@app.post("/api/share")
+def create_share_link(
+    req: CreateShareRequest,
+    authorization: Optional[str] = Header(None),
+    token: Optional[str] = None
+):
+    auth_token = extract_token(authorization, token)
+    enforce_access(req.email, auth_token)
+    routine = database.get_routine(req.email)
+    created = database.create_shared_routine(routine, title=req.title or "Programme GymTrack")
+    return {"status": "success", **created}
+
+@app.get("/api/share/{share_id}")
+def get_share_link(share_id: str):
+    shared = database.get_shared_routine(share_id)
+    if not shared:
+        raise HTTPException(status_code=404, detail="Lien de partage introuvable ou expiré.")
+    return shared
+
+# --- Hydratation (Verre d'eau quotidien) ---
+
+@app.get("/api/water")
+def get_water(
+    date: Optional[str] = None,
+    email: Optional[str] = None,
+    authorization: Optional[str] = Header(None),
+    token: Optional[str] = None
+):
+    auth_token = extract_token(authorization, token)
+    enforce_access(email, auth_token)
+    return database.get_water_intake(day_str=date, email=email)
+
+@app.put("/api/water")
+def update_water(
+    req: UpdateWaterRequest,
+    authorization: Optional[str] = Header(None),
+    token: Optional[str] = None
+):
+    auth_token = extract_token(authorization, token)
+    enforce_access(req.email, auth_token)
+    return database.set_water_intake(
+        glasses=req.glasses,
+        day_str=req.date,
+        goal_glasses=req.goal_glasses or 10,
+        email=req.email,
+    )
 
 # --- Frontend Static Files & SPA Routing ---
 

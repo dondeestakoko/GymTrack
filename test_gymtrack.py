@@ -111,4 +111,19 @@ gen_fb = groq_service.generate_workout_routine(preset="fullbody")
 assert "days" in gen_fb and len(gen_fb["days"]) == 7
 print("[TEST 6 PASSE] Nouvel utilisateur demarre vide (0 exercices) et le generateur IA (PPL / Full Body) fonctionne !")
 
+# 8. Partage par lien & Hydratation (verre d'eau)
+shared = database.create_shared_routine(routine, title="Routine Test Partage")
+assert "share_id" in shared and len(shared["share_id"]) >= 6
+fetched_share = database.get_shared_routine(shared["share_id"])
+assert fetched_share is not None and fetched_share["title"] == "Routine Test Partage"
+assert "mardi" in fetched_share["routine"]
+
+w0 = database.get_water_intake("2026-12-03", email=brand_new_email)
+assert w0["glasses"] == 0
+w1 = database.set_water_intake(4, day_str="2026-12-03", email=brand_new_email)
+assert w1["glasses"] == 4 and w1["ml"] == 1000
+w_check = database.get_water_intake("2026-12-03", email=brand_new_email)
+assert w_check["glasses"] == 4
+print(f"[TEST 7 PASSE] Lien de partage ({shared['share_id']}) et suivi hydratation (4 verres = 1000ml) valides !")
+
 print("\n>>> TOUS LES TESTS SONT VALIDES A 100% ! <<<")
