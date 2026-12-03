@@ -1,9 +1,9 @@
 /**
- * GymTrack - Core Application Logic (C40 Editorial Edition)
+ * GymTrack - Core Application Logic (Online DB + C40 Editorial Edition)
  * 1. Séance du jour selon la routine hebdomadaire (Lundi à Dimanche)
- * 2. Ajout d'exercices manuellement ou par texte (IA Groq)
- * 3. Suivi et ajustement des charges (+/- maintien, saisie directe, synchro multi-jours, sauvegarde garantie)
- * 4. Authentification sécurisée Gmail (mot de passe / token)
+ * 2. Ajout, modification & suppression d'exercices (manuel, texte IA, ou générateur IA)
+ * 3. Suivi et ajustement des charges (+/- maintien, saisie directe, synchro multi-jours)
+ * 4. Authentification sécurisée Gmail — données 100% sauvegardées en ligne (Neon Postgres)
  * 5. Onglet dédié "Suivi & Graphique" avec sélection d'exercice et courbe Chart.js
  */
 
@@ -29,7 +29,7 @@ function getTodayKey() {
 const state = {
   userEmail: localStorage.getItem('gymtrack_user_email') || '',
   authToken: localStorage.getItem('gymtrack_auth_token') || '',
-  storageMode: 'unknown', // 'postgres' | 'sqlite_local' | 'ephemeral'
+  storageMode: 'unknown',
   activeTab: 'routine',
   todayKey: getTodayKey(),
   selectedDay: getTodayKey(),
@@ -38,94 +38,26 @@ const state = {
   selectedChartExercise: '',
   chartInstance: null,
   syncDebounceTimers: {},
-  saveBadgeTimeout: null
+  saveBadgeTimeout: null,
+  isGeneratingAI: false
 };
 
-// ==========================================
-// 2. CACHE LOCAL & HISTORIQUE LOCAL
-// ==========================================
-
-function getRoutineCacheKey() {
-  return state.userEmail ? `gymtrack_routine_${state.userEmail}` : 'gymtrack_routine';
-}
-
-function getHistoryCacheKey() {
-  return state.userEmail ? `gymtrack_history_${state.userEmail}` : 'gymtrack_history';
-}
-
-function saveRoutineToLocalCache(routine) {
+// Nettoyer les anciens caches locaux de routine/historique (les données vivent uniquement sur la DB en ligne)
+function purgeLegacyLocalWorkoutCache() {
   try {
-    localStorage.setItem(getRoutineCacheKey(), JSON.stringify(routine));
-    localStorage.setItem(`${getRoutineCacheKey()}_dirty`, '1');
-  } catch (_) {}
-}
-
-function loadRoutineFromLocalCache() {
-  try {
-    const raw = localStorage.getItem(getRoutineCacheKey());
-    if (raw) return JSON.parse(raw);
-  } catch (_) {}
-  return null;
-}
-
-function appendLocalWeightHistory(exerciseName, weight) {
-  try {
-    const key = getHistoryCacheKey();
-    const map = JSON.parse(localStorage.getItem(key) || '{}');
-    const norm = exerciseName.trim().toLowerCase();
-    if (!map[norm]) map[norm] = [];
-    map[norm].push({
-      weight: parseFloat(weight),
-      recorded_at: new Date().toISOString()
-    });
-    // Keep last 60 points per exercise
-    if (map[norm].length > 60) map[norm] = map[norm].slice(-60);
-    localStorage.setItem(key, JSON.stringify(map));
-  } catch (_) {}
-}
-
-function getLocalWeightHistory(exerciseName) {
-  try {
-    const map = JSON.parse(localStorage.getItem(getHistoryCacheKey()) || '{}');
-    return map[exerciseName.trim().toLowerCase()] || [];
-  } catch (_) {
-    return [];
-  }
-}
-
-function computeLocalProgressStats() {
-  let totalExercises = 0;
-  let totalTrackedWeight = 0;
-  const records = [];
-
-  for (const d of DAYS_OF_WEEK) {
-    const dayData = state.routine[d.key];
-    if (!dayData || !dayData.exercises) continue;
-    for (const ex of dayData.exercises) {
-      totalExercises++;
-      const w = parseFloat(ex.weight || 0);
-      const initW = parseFloat(ex.initial_weight !== undefined ? ex.initial_weight : w);
-      const diff = Math.round((w - initW) * 10) / 10;
-      totalTrackedWeight += w;
-      records.push({
-        day: d.label,
-        exercise: ex.name,
-        current_weight: w,
-        initial_weight: initW,
-        diff
-      });
+    const keysToRemove = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && (k.startsWith('gymtrack_routine') || k.startsWith('gymtrack_history'))) {
+        keysToRemove.push(k);
+      }
     }
-  }
-
-  return {
-    total_exercises: totalExercises,
-    total_tracked_weight: Math.round(totalTrackedWeight * 10) / 10,
-    records
-  };
+    keysToRemove.forEach(k => localStorage.removeItem(k));
+  } catch (_) {}
 }
 
 // ==========================================
-// 3. RETOUR SONORE & VISUEL
+// 2. RETOUR SONORE & VISUEL
 // ==========================================
 
 let audioCtx = null;
@@ -157,7 +89,7 @@ function triggerHaptic(ms = 10) {
   }
 }
 
-function showSaveStatus(text = 'Enregistré ✓', isError = false) {
+function showSaveStatus(text = 'Enregistré en ligne ✓', isError = false) {
   const badge = document.getElementById('save-status-badge');
   if (!badge) return;
 
@@ -172,31 +104,20 @@ function showSaveStatus(text = 'Enregistré ✓', isError = false) {
   if (state.saveBadgeTimeout) clearTimeout(state.saveBadgeTimeout);
   state.saveBadgeTimeout = setTimeout(() => {
     badge.classList.add('hidden');
-  }, 2200);
+  }, 2400);
 }
 
 // ==========================================
-// 4. INITIALISATION
+// 3. INITIALISATION
 // ==========================================
 
 document.addEventListener('DOMContentLoaded', async () => {
+  purgeLegacyLocalWorkoutCache();
   renderDateHeader();
   renderWeekPills();
   updateAuthUI();
 
-  // 1. Afficher le cache local instantanément
-  const cached = loadRoutineFromLocalCache();
-  if (cached) {
-    state.routine = cached;
-    state.progressStats = computeLocalProgressStats();
-    renderDayView();
-    renderProgressStats();
-  }
-
-  // 2. Vérifier le mode de stockage serveur (/api/health)
   await checkServerHealth();
-
-  // 3. Synchroniser avec le serveur sans jamais écraser des poids locaux en mode éphémère
   await fetchRoutine();
   await fetchProgress();
 
@@ -226,10 +147,10 @@ async function checkServerHealth() {
           pill.textContent = 'Cloud DB ✓';
           pill.className = 'px-2.5 py-1 bg-[#66D145] border-2 border-black font-display text-[10px] font-bold uppercase tracking-wider text-black';
         } else if (state.storageMode === 'ephemeral') {
-          pill.textContent = 'Sauvegarde locale ✓';
+          pill.textContent = 'DB Temporaire';
           pill.className = 'px-2.5 py-1 bg-[#FFD600] border-2 border-black font-display text-[10px] font-bold uppercase tracking-wider text-black';
         } else {
-          pill.textContent = 'SQLite DB ✓';
+          pill.textContent = 'Base SQLite ✓';
           pill.className = 'px-2.5 py-1 bg-white border-2 border-black font-display text-[10px] font-bold uppercase tracking-wider text-black';
         }
       }
@@ -244,12 +165,12 @@ async function checkServerHealth() {
     }
   } catch (_) {
     state.storageMode = 'offline';
-    if (pill) pill.textContent = 'Mode hors-ligne';
+    if (pill) pill.textContent = 'Hors-ligne';
   }
 }
 
 // ==========================================
-// 5. API & AUTH HEADERS
+// 4. API & AUTH HEADERS
 // ==========================================
 
 function getAuthHeaders() {
@@ -277,55 +198,32 @@ function getApiUrl(base) {
 }
 
 async function fetchRoutine() {
-  const localCached = loadRoutineFromLocalCache();
-  const isLocalDirty = localStorage.getItem(`${getRoutineCacheKey()}_dirty`) === '1';
-
-  // Si Vercel tourne en mode /tmp éphémère et que l'utilisateur a déjà sauvegardé des poids localement,
-  // ne JAMAIS écraser ses données avec le DEFAULT_ROUTINE réinitialisé du conteneur !
-  if (state.storageMode === 'ephemeral' && localCached && isLocalDirty) {
-    state.routine = localCached;
-    renderDayView();
-    // Pousser les données locales vers l'instance active pour les endpoints stats/IA
-    fetch(getApiUrl('/api/routine'), {
-      method: 'POST',
-      headers: getAuthHeaders(),
-      body: JSON.stringify(state.routine)
-    }).catch(() => {});
-    if (state.activeTab === 'suivi') populateChartExerciseDropdown();
-    return;
-  }
-
   try {
     const res = await fetch(getApiUrl('/api/routine'), {
       headers: getAuthHeaders()
     });
     if (res.ok) {
       state.routine = await res.json();
-      localStorage.setItem(getRoutineCacheKey(), JSON.stringify(state.routine));
       renderDayView();
       if (state.activeTab === 'suivi') {
         populateChartExerciseDropdown();
       }
     } else if (res.status === 401) {
-      console.warn('Session expirée ou authentification requise.');
+      // Session invalide : déconnecter proprement et inviter à se reconnecter
+      state.userEmail = '';
+      state.authToken = '';
+      localStorage.removeItem('gymtrack_user_email');
+      localStorage.removeItem('gymtrack_auth_token');
+      updateAuthUI();
+      showSaveStatus('Reconnectez-vous', true);
     }
   } catch (err) {
-    console.warn('Mode hors-ligne ou erreur API routine:', err);
+    console.warn('Erreur API routine:', err);
+    showSaveStatus('Erreur réseau', true);
   }
 }
 
 async function fetchProgress() {
-  // Calcul instantané local d'abord
-  state.progressStats = computeLocalProgressStats();
-  renderProgressStats();
-
-  if (state.storageMode === 'ephemeral') {
-    if (state.activeTab === 'suivi' && state.selectedChartExercise) {
-      loadAndRenderExerciseChart(state.selectedChartExercise);
-    }
-    return;
-  }
-
   try {
     const res = await fetch(getApiUrl('/api/progress'), {
       headers: getAuthHeaders()
@@ -343,7 +241,7 @@ async function fetchProgress() {
 }
 
 // ==========================================
-// 6. GESTION DES ONGLETS (Séance vs Suivi)
+// 5. GESTION DES ONGLETS (Séance vs Suivi)
 // ==========================================
 
 function switchMainTab(tab) {
@@ -351,10 +249,8 @@ function switchMainTab(tab) {
   const viewRoutine = document.getElementById('view-routine');
   const viewSuivi = document.getElementById('view-suivi');
 
-  // Desktop nav tabs
   const navRoutine = document.getElementById('nav-tab-routine');
   const navSuivi = document.getElementById('nav-tab-suivi');
-  // Mobile nav tabs
   const mobRoutine = document.getElementById('mob-tab-routine');
   const mobSuivi = document.getElementById('mob-tab-suivi');
 
@@ -387,7 +283,7 @@ function switchMainTab(tab) {
 }
 
 // ==========================================
-// 7. AUTHENTIFICATION SÉCURISÉE (GMAIL & MDP)
+// 6. AUTHENTIFICATION SÉCURISÉE (GMAIL & MDP)
 // ==========================================
 
 function updateAuthUI() {
@@ -494,14 +390,7 @@ async function registerUser() {
       updateAuthUI();
       closeModal('modal-auth');
 
-      if (Object.keys(state.routine).length > 0) {
-        await fetch(getApiUrl('/api/routine'), {
-          method: 'POST',
-          headers: getAuthHeaders(),
-          body: JSON.stringify(state.routine)
-        });
-      }
-
+      // Le nouveau compte démarre VIDE sur la base en ligne avec les suggestions IA
       await fetchRoutine();
       await fetchProgress();
       showSaveStatus('Compte créé ✓');
@@ -538,8 +427,19 @@ async function logoutUser() {
 }
 
 // ==========================================
-// 8. SÉLECTEUR DU JOUR (Lundi -> Dimanche)
+// 7. SÉLECTEUR DU JOUR & ÉTAT VIDE IA
 // ==========================================
+
+function isRoutineEmpty() {
+  if (!state.routine || Object.keys(state.routine).length === 0) return true;
+  for (const d of DAYS_OF_WEEK) {
+    const dData = state.routine[d.key];
+    if (dData && Array.isArray(dData.exercises) && dData.exercises.length > 0) {
+      return false;
+    }
+  }
+  return true;
+}
 
 function renderWeekPills() {
   const container = document.getElementById('week-pills-bar');
@@ -572,6 +472,146 @@ function selectDay(dayKey) {
   playTick(600);
 }
 
+function renderEmptyAISuggestions() {
+  const disabledAttr = state.isGeneratingAI ? 'disabled' : '';
+  const loadingText = state.isGeneratingAI ? 'Génération IA en cours...' : "Générer avec l'IA";
+
+  return `
+    <div class="md:col-span-2 bg-white border-2 border-black c40-shadow overflow-hidden">
+      <div class="bg-[#FFD600] border-b-2 border-black px-5 py-4 flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2">
+          <i data-lucide="sparkles" class="w-5 h-5 text-black"></i>
+          <h3 class="font-display text-base sm:text-lg font-extrabold uppercase tracking-wider text-black">
+            Votre routine est vide — Suggestions IA
+          </h3>
+        </div>
+        <span class="px-2 py-0.5 bg-black text-white font-display text-[10px] font-bold uppercase tracking-widest">
+          AUTO-SAVE EN LIGNE
+        </span>
+      </div>
+
+      <div class="p-5 sm:p-6 space-y-6">
+        <p class="text-sm text-neutral-700">
+          Choisissez un programme prêt à l'emploi généré par l'IA ou décrivez votre objectif ci-dessous. Votre routine sera automatiquement sauvegardée dans votre base de données en ligne.
+        </p>
+
+        <!-- 3 Quick Preset Buttons -->
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <button ${disabledAttr} onclick="generateAIRoutine('ppl')" class="text-left p-4 bg-white hover:bg-[#00B8F0] border-2 border-black transition flex flex-col justify-between gap-2 group">
+            <div>
+              <span class="inline-block px-2 py-0.5 bg-black text-white font-display text-[10px] font-bold uppercase tracking-wider mb-2">5 JOURS</span>
+              <h4 class="font-display font-extrabold text-base text-black">Push / Pull / Legs</h4>
+              <p class="text-xs text-neutral-700 group-hover:text-black mt-1">Hypertrophie complète haut &amp; bas du corps.</p>
+            </div>
+            <span class="font-display text-[11px] font-extrabold uppercase underline">Générer →</span>
+          </button>
+
+          <button ${disabledAttr} onclick="generateAIRoutine('fullbody')" class="text-left p-4 bg-white hover:bg-[#00B8F0] border-2 border-black transition flex flex-col justify-between gap-2 group">
+            <div>
+              <span class="inline-block px-2 py-0.5 bg-[#66D145] text-black border border-black font-display text-[10px] font-bold uppercase tracking-wider mb-2">3 JOURS</span>
+              <h4 class="font-display font-extrabold text-base text-black">Full Body</h4>
+              <p class="text-xs text-neutral-700 group-hover:text-black mt-1">Idéal pour débuter ou reprendre efficacement.</p>
+            </div>
+            <span class="font-display text-[11px] font-extrabold uppercase underline">Générer →</span>
+          </button>
+
+          <button ${disabledAttr} onclick="generateAIRoutine('upperlower')" class="text-left p-4 bg-white hover:bg-[#00B8F0] border-2 border-black transition flex flex-col justify-between gap-2 group">
+            <div>
+              <span class="inline-block px-2 py-0.5 bg-[#E8C3B9] text-black border border-black font-display text-[10px] font-bold uppercase tracking-wider mb-2">4 JOURS</span>
+              <h4 class="font-display font-extrabold text-base text-black">Upper / Lower</h4>
+              <p class="text-xs text-neutral-700 group-hover:text-black mt-1">Équilibre optimal entre force et volume.</p>
+            </div>
+            <span class="font-display text-[11px] font-extrabold uppercase underline">Générer →</span>
+          </button>
+        </div>
+
+        <!-- Custom AI Prompt Box -->
+        <div class="border-t-2 border-black pt-5 space-y-2">
+          <label class="block font-display text-xs font-extrabold uppercase tracking-wider text-black">
+            Ou décrivez votre objectif personnalisé à l'IA
+          </label>
+          <div class="flex flex-col sm:flex-row gap-2">
+            <input
+              type="text"
+              id="ai-custom-goal-input"
+              placeholder="Ex: Prise de masse 4 jours avec focus bras et épaules..."
+              class="c40-input flex-1 px-3 py-2.5 text-xs sm:text-sm"
+              onkeydown="if(event.key==='Enter') generateAIRoutine(null)"
+            />
+            <button ${disabledAttr} onclick="generateAIRoutine(null)" class="c40-btn-cyan px-5 py-2.5 text-xs flex items-center justify-center gap-1.5 shrink-0">
+              <i data-lucide="sparkles" class="w-4 h-4"></i>
+              <span>${loadingText}</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Secondary manual/import actions -->
+        <div class="flex flex-wrap items-center gap-3 pt-1 text-xs">
+          <button onclick="openModal('modal-add-ai')" class="font-display font-bold uppercase underline hover:text-[#00B8F0]">
+            Coller mon propre programme texte
+          </button>
+          <span class="text-neutral-400">|</span>
+          <button onclick="openAddModalForCurrentDay()" class="font-display font-bold uppercase underline hover:text-[#00B8F0]">
+            + Ajouter un exercice manuellement
+          </button>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+async function generateAIRoutine(preset) {
+  if (state.isGeneratingAI) return;
+
+  const customInput = document.getElementById('ai-custom-goal-input');
+  const promptText = customInput ? customInput.value.trim() : '';
+
+  if (!preset && !promptText) {
+    alert("Décrivez votre objectif (ex: '4 jours prise de masse') ou cliquez sur un des 3 programmes.");
+    return;
+  }
+
+  state.isGeneratingAI = true;
+  renderDayView();
+
+  try {
+    const res = await fetch(getApiUrl('/api/ai/generate'), {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify({
+        preset: preset || null,
+        prompt: promptText,
+        email: state.userEmail || null
+      })
+    });
+
+    if (res.ok) {
+      const data = await res.json();
+      if (data.routine) {
+        state.routine = data.routine;
+        // Si le jour actuel est un jour de repos, basculer sur le 1er jour actif pour voir le programme généré
+        const todayExs = (state.routine[state.selectedDay] && state.routine[state.selectedDay].exercises) || [];
+        if (todayExs.length === 0) {
+          const firstActive = DAYS_OF_WEEK.find(d => state.routine[d.key] && state.routine[d.key].exercises && state.routine[d.key].exercises.length > 0);
+          if (firstActive) state.selectedDay = firstActive.key;
+        }
+        renderWeekPills();
+        fetchProgress();
+        showSaveStatus('Programme IA enregistré ✓');
+        playTick(800);
+      }
+    } else {
+      const err = await res.json();
+      alert(err.detail || 'Erreur lors de la génération IA.');
+    }
+  } catch (err) {
+    alert("Erreur réseau lors de la génération du programme.");
+  } finally {
+    state.isGeneratingAI = false;
+    renderDayView();
+  }
+}
+
 function renderDayView() {
   const dayKey = state.selectedDay;
   const dayData = state.routine[dayKey] || {
@@ -594,15 +634,23 @@ function renderDayView() {
   }
 
   const titleEl = document.getElementById('selected-day-title');
-  if (titleEl) titleEl.textContent = dayData.title || dayKey.toUpperCase();
-
   const notesEl = document.getElementById('selected-day-notes');
+  const container = document.getElementById('exercises-list-container');
+  if (!container) return;
+
+  // Si toute la routine est vide (nouveau compte), afficher les suggestions IA !
+  if (isRoutineEmpty()) {
+    if (titleEl) titleEl.textContent = 'Bienvenue sur GymTrack';
+    if (notesEl) notesEl.textContent = "Votre planning est vide. Générez une routine avec l'IA en un clic ou ajoutez vos exercices.";
+    container.innerHTML = renderEmptyAISuggestions();
+    if (window.lucide) lucide.createIcons();
+    return;
+  }
+
+  if (titleEl) titleEl.textContent = dayData.title || dayKey.toUpperCase();
   if (notesEl) {
     notesEl.textContent = dayData.notes || (dayData.is_rest ? 'Jour de récupération et régénération.' : "Séance d'entraînement du jour.");
   }
-
-  const container = document.getElementById('exercises-list-container');
-  if (!container) return;
 
   const exercises = dayData.exercises || [];
 
@@ -612,7 +660,7 @@ function renderDayView() {
         <div class="inline-block px-3 py-1 bg-[#FFD600] border-2 border-black font-display text-xs font-extrabold uppercase tracking-widest">
           RÉCUPÉRATION
         </div>
-        <h3 class="font-display text-2xl font-extrabold text-black">Jour de Repos &amp; Jeûne</h3>
+        <h3 class="font-display text-2xl font-extrabold text-black">Jour de Repos</h3>
         <p class="text-sm text-neutral-700 max-w-md mx-auto">
           ${escapeHtml(dayData.notes || "Pas de musculation aujourd'hui. Laissez vos muscles se reconstruire et hydratez-vous bien.")}
         </p>
@@ -632,7 +680,7 @@ function renderDayView() {
       <div class="md:col-span-2 bg-white border-2 border-dashed border-black p-8 text-center space-y-3">
         <p class="text-sm font-medium text-neutral-700">Aucun exercice programmé pour ce jour.</p>
         <button onclick="openAddModalForCurrentDay()" class="c40-btn-cyan px-4 py-2 text-xs">
-          + Ajouter votre premier exercice
+          + Ajouter un exercice à ce jour
         </button>
       </div>
     `;
@@ -645,7 +693,7 @@ function renderDayView() {
 }
 
 // ==========================================
-// 9. SUIVI DU POIDS (MAINTIEN + SAISIE DIRECTE)
+// 8. SUIVI DU POIDS (MAINTIEN + SAISIE DIRECTE)
 // ==========================================
 
 function renderExerciseCard(ex, dayKey) {
@@ -664,7 +712,6 @@ function renderExerciseCard(ex, dayKey) {
 
   return `
     <div class="c40-card flex flex-col justify-between" id="card-${ex.id}">
-      <!-- Card Header -->
       <div class="p-4 sm:p-5 flex items-start justify-between gap-3">
         <div class="space-y-2 min-w-0">
           <div class="flex flex-wrap items-center gap-2">
@@ -688,12 +735,10 @@ function renderExerciseCard(ex, dayKey) {
         </div>
       </div>
 
-      <!-- Weight Control Footer -->
       <div class="border-t-2 border-black bg-[#F5F5F5] px-4 py-3 flex items-center justify-between gap-2">
         <span class="font-display text-[11px] font-extrabold uppercase tracking-wider text-black">Charge (kg)</span>
 
         <div class="flex items-stretch">
-          <!-- Bouton Moins (-) -->
           <button
             type="button"
             class="hold-btn w-10 h-10 bg-white border-2 border-black text-black font-display font-extrabold text-lg flex items-center justify-center hover:bg-black hover:text-white"
@@ -707,7 +752,6 @@ function renderExerciseCard(ex, dayKey) {
             −
           </button>
 
-          <!-- Saisie directe du poids -->
           <div class="flex items-center justify-center bg-white border-y-2 border-black px-2 min-w-[78px]">
             <input
               type="number"
@@ -722,7 +766,6 @@ function renderExerciseCard(ex, dayKey) {
             <span class="font-display text-[11px] font-bold text-neutral-600 ml-0.5">kg</span>
           </div>
 
-          <!-- Bouton Plus (+) -->
           <button
             type="button"
             class="hold-btn w-10 h-10 bg-[#00B8F0] border-2 border-black text-black font-display font-extrabold text-lg flex items-center justify-center hover:bg-black hover:text-white"
@@ -804,7 +847,7 @@ function setExerciseWeight(dayKey, exerciseId, newW) {
 
   const targetName = ex.name.trim().toLowerCase();
 
-  // SYNCHRONISATION MULTI-JOURS
+  // SYNCHRONISATION MULTI-JOURS dans l'état en mémoire
   for (const d of DAYS_OF_WEEK) {
     const dObj = state.routine[d.key];
     if (dObj && dObj.exercises) {
@@ -836,11 +879,7 @@ function setExerciseWeight(dayKey, exerciseId, newW) {
     }
   }
 
-  // 1. Sauvegarde immédiate en cache local
-  saveRoutineToLocalCache(state.routine);
-  state.progressStats = computeLocalProgressStats();
-
-  // 2. Synchronisation debounced vers la base de données
+  // Sauvegarde automatique directe dans la DB en ligne
   debounceSyncWeight(dayKey, exerciseId, ex.name, newW);
 }
 
@@ -851,8 +890,6 @@ function debounceSyncWeight(dayKey, exerciseId, exerciseName, newWeight) {
   }
 
   state.syncDebounceTimers[key] = setTimeout(async () => {
-    appendLocalWeightHistory(exerciseName, newWeight);
-
     try {
       const res = await fetch(getApiUrl('/api/routine/weight'), {
         method: 'PUT',
@@ -867,32 +904,20 @@ function debounceSyncWeight(dayKey, exerciseId, exerciseName, newWeight) {
       });
 
       if (res.ok) {
-        showSaveStatus('Enregistré ✓');
+        showSaveStatus('Enregistré en ligne ✓');
         fetchProgress();
-      } else if (res.status === 404) {
-        // Instance serveur fraîche : pousser toute la routine puis réessayer
-        const pushRes = await fetch(getApiUrl('/api/routine'), {
-          method: 'POST',
-          headers: getAuthHeaders(),
-          body: JSON.stringify(state.routine)
-        });
-        if (pushRes.ok) {
-          showSaveStatus('Enregistré ✓');
-        } else {
-          showSaveStatus('Sauvé en local ✓');
-        }
       } else {
-        showSaveStatus('Sauvé en local ✓');
+        showSaveStatus('Erreur sauvegarde', true);
       }
     } catch (err) {
-      console.warn('Synchronisation réseau impossible, sauvegardé en local:', err);
-      showSaveStatus('Sauvé en local ✓');
+      console.warn('Échec de sauvegarde DB:', err);
+      showSaveStatus('Erreur réseau', true);
     }
   }, 350);
 }
 
 // ==========================================
-// 10. LE GRAPHIQUE DE SUIVI (C40 Chart.js)
+// 9. LE GRAPHIQUE DE SUIVI (C40 Chart.js)
 // ==========================================
 
 function getAllRoutineExercises() {
@@ -929,6 +954,10 @@ function populateChartExerciseDropdown() {
 
   if (exercises.length === 0) {
     select.innerHTML = `<option value="">Aucun exercice dans votre routine</option>`;
+    if (state.chartInstance) {
+      state.chartInstance.destroy();
+      state.chartInstance = null;
+    }
     return;
   }
 
@@ -956,42 +985,15 @@ function onExerciseChartSelect(exerciseName) {
 async function loadAndRenderExerciseChart(exerciseName) {
   if (!exerciseName) return;
 
-  const allEx = getAllRoutineExercises();
-  const localEx = allEx.find(e => e.name.toLowerCase() === exerciseName.toLowerCase());
-  const localHist = getLocalWeightHistory(exerciseName);
-
-  // Construire un fallback local fiable
-  const fallbackData = {
-    exercise_name: localEx ? localEx.name : exerciseName,
-    day: localEx ? localEx.day : 'Séance',
-    initial_weight: localEx ? parseFloat(localEx.initial_weight || 0) : 0,
-    current_weight: localEx ? parseFloat(localEx.weight || 0) : 0,
-    diff: localEx ? Math.round((parseFloat(localEx.weight || 0) - parseFloat(localEx.initial_weight || 0)) * 10) / 10 : 0,
-    history: localHist.length > 0
-      ? localHist
-      : [{ weight: localEx ? parseFloat(localEx.weight || 0) : 0, recorded_at: 'Actuel' }]
-  };
-
-  if (state.storageMode === 'ephemeral' || state.storageMode === 'offline') {
-    renderExerciseChartUI(fallbackData);
-    return;
-  }
-
   try {
     const url = getApiUrl(`/api/progress/history?exercise=${encodeURIComponent(exerciseName)}`);
     const res = await fetch(url, { headers: getAuthHeaders() });
     if (res.ok) {
       const data = await res.json();
-      // Si l'historique local a plus de points (mode hybride), les fusionner
-      if ((!data.history || data.history.length <= 1) && localHist.length > 1) {
-        data.history = localHist;
-      }
       renderExerciseChartUI(data);
-    } else {
-      renderExerciseChartUI(fallbackData);
     }
   } catch (err) {
-    renderExerciseChartUI(fallbackData);
+    console.warn('Erreur chargement graphique:', err);
   }
 }
 
@@ -1117,7 +1119,7 @@ function renderExerciseChartUI(data) {
 }
 
 // ==========================================
-// 11. AJOUT MANUEL & PAR TEXTE IA
+// 10. AJOUT, MODIFICATION & SUPPRESSION
 // ==========================================
 
 function openModal(modalId) {
@@ -1160,15 +1162,6 @@ async function submitManualExercise() {
     return;
   }
 
-  const localFallbackEx = {
-    id: `${day.slice(0, 3)}_${Date.now().toString(36)}`,
-    name,
-    sets,
-    reps,
-    weight,
-    initial_weight: weight
-  };
-
   try {
     const res = await fetch(getApiUrl('/api/routine/exercise'), {
       method: 'POST',
@@ -1183,36 +1176,31 @@ async function submitManualExercise() {
       })
     });
 
-    const exToAdd = res.ok ? (await res.json()).exercise : localFallbackEx;
+    if (res.ok) {
+      const data = await res.json();
+      if (!state.routine[day]) {
+        state.routine[day] = { title: day.charAt(0).toUpperCase() + day.slice(1), is_rest: false, exercises: [] };
+      }
+      state.routine[day].is_rest = false;
+      state.routine[day].exercises.push(data.exercise);
 
-    if (!state.routine[day]) {
-      state.routine[day] = { title: day.charAt(0).toUpperCase() + day.slice(1), is_rest: false, exercises: [] };
-    }
-    state.routine[day].is_rest = false;
-    state.routine[day].exercises.push(exToAdd);
-    saveRoutineToLocalCache(state.routine);
+      closeModal('modal-add-manual');
+      document.getElementById('input-manual-name').value = '';
 
-    closeModal('modal-add-manual');
-    document.getElementById('input-manual-name').value = '';
-
-    if (day === state.selectedDay) {
-      renderDayView();
+      if (day === state.selectedDay) {
+        renderDayView();
+      } else {
+        selectDay(day);
+      }
+      fetchProgress();
+      showSaveStatus('Enregistré en ligne ✓');
+      playTick(700);
     } else {
-      selectDay(day);
+      const err = await res.json();
+      alert(err.detail || "Erreur lors de l'ajout de l'exercice.");
     }
-    fetchProgress();
-    showSaveStatus('Exercice ajouté ✓');
-    playTick(700);
   } catch (err) {
-    if (!state.routine[day]) {
-      state.routine[day] = { title: day.charAt(0).toUpperCase() + day.slice(1), is_rest: false, exercises: [] };
-    }
-    state.routine[day].is_rest = false;
-    state.routine[day].exercises.push(localFallbackEx);
-    saveRoutineToLocalCache(state.routine);
-    closeModal('modal-add-manual');
-    renderDayView();
-    showSaveStatus('Ajouté en local ✓');
+    alert('Erreur réseau : impossible de sauvegarder en ligne.');
   }
 }
 
@@ -1244,12 +1232,11 @@ async function submitAIImport() {
       const data = await res.json();
       if (data.routine) {
         state.routine = data.routine;
-        saveRoutineToLocalCache(state.routine);
         closeModal('modal-add-ai');
         textInput.value = '';
         renderDayView();
         fetchProgress();
-        showSaveStatus('Programme importé ✓');
+        showSaveStatus('Programme enregistré ✓');
         playTick(800);
       }
     } else {
@@ -1300,58 +1287,6 @@ async function submitEditExercise() {
     return;
   }
 
-  // 1. Mise à jour locale immédiate
-  const origDayData = state.routine[origDay];
-  let exFound = null;
-  let exIdx = -1;
-  if (origDayData && origDayData.exercises) {
-    exIdx = origDayData.exercises.findIndex(e => String(e.id) === String(exerciseId));
-    if (exIdx !== -1) exFound = origDayData.exercises[exIdx];
-  }
-
-  if (exFound) {
-    const oldWeight = parseFloat(exFound.weight || 0);
-    exFound.name = name;
-    exFound.sets = sets;
-    exFound.reps = reps;
-    if (exFound.initial_weight === undefined) exFound.initial_weight = oldWeight;
-    exFound.weight = weight;
-
-    if (newDay !== origDay) {
-      origDayData.exercises.splice(exIdx, 1);
-      if (!state.routine[newDay]) {
-        state.routine[newDay] = { title: newDay.charAt(0).toUpperCase() + newDay.slice(1), is_rest: false, notes: '', exercises: [] };
-      }
-      state.routine[newDay].is_rest = false;
-      state.routine[newDay].exercises.push(exFound);
-    }
-
-    if (weight !== oldWeight) {
-      const normName = name.toLowerCase();
-      for (const d of DAYS_OF_WEEK) {
-        const dObj = state.routine[d.key];
-        if (dObj && dObj.exercises) {
-          for (const e of dObj.exercises) {
-            if (e.name.trim().toLowerCase() === normName) e.weight = weight;
-          }
-        }
-      }
-      appendLocalWeightHistory(name, weight);
-    }
-
-    saveRoutineToLocalCache(state.routine);
-  }
-
-  closeModal('modal-edit-exercise');
-
-  if (newDay !== state.selectedDay) {
-    selectDay(newDay);
-  } else {
-    renderDayView();
-  }
-  playTick(700);
-
-  // 2. Synchronisation vers le backend
   try {
     const res = await fetch(getApiUrl('/api/routine/exercise'), {
       method: 'PUT',
@@ -1369,50 +1304,46 @@ async function submitEditExercise() {
     });
 
     if (res.ok) {
-      showSaveStatus('Modifié ✓');
-      fetchProgress();
-    } else if (res.status === 404) {
-      await fetch(getApiUrl('/api/routine'), {
-        method: 'POST',
-        headers: getAuthHeaders(),
-        body: JSON.stringify(state.routine)
-      });
-      showSaveStatus('Modifié ✓');
+      closeModal('modal-edit-exercise');
+      await fetchRoutine();
+      if (newDay !== state.selectedDay) {
+        selectDay(newDay);
+      }
+      await fetchProgress();
+      showSaveStatus('Modifié en ligne ✓');
+      playTick(700);
     } else {
-      showSaveStatus('Modifié en local ✓');
+      const err = await res.json();
+      alert(err.detail || 'Erreur lors de la modification.');
     }
   } catch (err) {
-    console.warn('Erreur réseau lors de la modification:', err);
-    showSaveStatus('Modifié en local ✓');
+    alert('Erreur réseau : impossible de modifier en ligne.');
   }
 }
 
 async function deleteExercise(dayKey, exerciseId) {
   if (!confirm('Supprimer cet exercice de la routine ?')) return;
 
-  if (state.routine[dayKey] && state.routine[dayKey].exercises) {
-    state.routine[dayKey].exercises = state.routine[dayKey].exercises.filter(
-      ex => String(ex.id) !== String(exerciseId)
-    );
-    saveRoutineToLocalCache(state.routine);
-  }
-  renderDayView();
-  showSaveStatus('Supprimé ✓');
-
   try {
     const url = getApiUrl(`/api/routine/exercise/${dayKey}/${exerciseId}`);
-    await fetch(url, {
+    const res = await fetch(url, {
       method: 'DELETE',
       headers: getAuthHeaders()
     });
-    fetchProgress();
+    if (res.ok) {
+      await fetchRoutine();
+      await fetchProgress();
+      showSaveStatus('Supprimé ✓');
+    } else {
+      showSaveStatus('Erreur suppression', true);
+    }
   } catch (err) {
-    console.warn('Erreur lors de la suppression serveur:', err);
+    alert('Erreur réseau lors de la suppression.');
   }
 }
 
 // ==========================================
-// 12. RÉCAPITULATIF PROGRESSION
+// 11. RÉCAPITULATIF PROGRESSION
 // ==========================================
 
 function renderProgressStats() {
@@ -1426,7 +1357,7 @@ function renderProgressStats() {
   if (records.length === 0) {
     container.innerHTML = `
       <p class="text-xs text-neutral-600 py-2">
-        Ajustez vos charges au fil des séances pour voir votre progression s'afficher ici.
+        Ajoutez ou générez des exercices pour voir votre progression s'afficher ici.
       </p>
     `;
     return;
@@ -1471,7 +1402,7 @@ function onSelectExerciseFromSummary(exerciseName) {
 }
 
 // ==========================================
-// 13. UTILITAIRES
+// 12. UTILITAIRES
 // ==========================================
 
 function escapeHtml(str) {

@@ -66,6 +66,11 @@ class ParseTextRequest(BaseModel):
     text: str
     email: Optional[str] = None
 
+class GenerateRoutineRequest(BaseModel):
+    prompt: Optional[str] = ""
+    preset: Optional[str] = None
+    email: Optional[str] = None
+
 class AddExerciseRequest(BaseModel):
     day: str
     name: str
@@ -268,7 +273,39 @@ def get_exercise_history(
         raise HTTPException(status_code=400, detail="Le nom de l'exercice est requis.")
     return database.get_exercise_history(exercise, email)
 
-# --- Parseur IA (Groq ou Local) ---
+# --- Parseur & Générateur IA (Groq ou Local) ---
+
+def _apply_days_to_routine(routine: Dict[str, Any], days_list: list) -> Dict[str, Any]:
+    days_map = {
+        "lundi": "Lundi", "mardi": "Mardi", "mercredi": "Mercredi",
+        "jeudi": "Jeudi", "vendredi": "Vendredi", "samedi": "Samedi", "dimanche": "Dimanche"
+    }
+    for day_obj in days_list:
+        dow = (day_obj.get("day_of_week") or "").lower().strip()
+        if dow in days_map:
+            is_rest = bool(day_obj.get("is_rest", False))
+            title = day_obj.get("name") or f"{days_map[dow]} — Entraînement"
+            notes = " • ".join(day_obj.get("nutrition_notes", [])) if is_rest else (day_obj.get("tips") or "")
+
+            exs = []
+            for idx, ex in enumerate(day_obj.get("exercises", [])):
+                w = float(ex.get("starting_weight", 20.0) if ex.get("starting_weight") is not None else 20.0)
+                exs.append({
+                    "id": f"{dow[:3]}_{idx+1}_{os.urandom(3).hex()}",
+                    "name": ex.get("name", "Exercice"),
+                    "sets": int(ex.get("sets", 3) or 3),
+                    "reps": str(ex.get("reps", "10")),
+                    "weight": w,
+                    "initial_weight": w
+                })
+
+            routine[dow] = {
+                "title": title,
+                "is_rest": is_rest,
+                "notes": notes,
+                "exercises": exs
+            }
+    return routine
 
 @app.post("/api/ai/parse")
 def parse_and_apply_text(
@@ -282,41 +319,28 @@ def parse_and_apply_text(
         raise HTTPException(status_code=400, detail="Veuillez renseigner un texte.")
     
     parsed = groq_service.parse_workout_program(req.text)
-    
-    routine = database.get_routine(req.email)
-    days_map = {
-        "lundi": "Lundi", "mardi": "Mardi", "mercredi": "Mercredi",
-        "jeudi": "Jeudi", "vendredi": "Vendredi", "samedi": "Samedi", "dimanche": "Dimanche"
-    }
-
-    for day_obj in parsed.get("days", []):
-        dow = (day_obj.get("day_of_week") or "").lower().strip()
-        if dow in days_map:
-            is_rest = bool(day_obj.get("is_rest", False))
-            title = day_obj.get("name") or f"{days_map[dow]} — Entraînement"
-            notes = " • ".join(day_obj.get("nutrition_notes", [])) if is_rest else (day_obj.get("tips") or "")
-            
-            exs = []
-            for idx, ex in enumerate(day_obj.get("exercises", [])):
-                w = float(ex.get("starting_weight", 20.0) or 20.0)
-                exs.append({
-                    "id": f"{dow[:3]}_{idx+1}_{os.urandom(3).hex()}",
-                    "name": ex.get("name", "Exercice"),
-                    "sets": int(ex.get("sets", 3) or 3),
-                    "reps": str(ex.get("reps", "10")),
-                    "weight": w,
-                    "initial_weight": w
-                })
-            
-            routine[dow] = {
-                "title": title,
-                "is_rest": is_rest,
-                "notes": notes,
-                "exercises": exs
-            }
-
+    routine = _apply_days_to_routine(database.get_routine(req.email), parsed.get("days", []))
     database.save_routine(routine, req.email)
     return {"status": "success", "routine": routine}
+
+@app.post("/api/ai/generate")
+def generate_ai_routine(
+    req: GenerateRoutineRequest,
+    authorization: Optional[str] = Header(None),
+    token: Optional[str] = None
+):
+    auth_token = extract_token(authorization, token)
+    enforce_access(req.email, auth_token)
+
+    generated = groq_service.generate_workout_routine(prompt=req.prompt or "", preset=req.preset)
+    routine = _apply_days_to_routine(database.make_empty_routine(), generated.get("days", []))
+    database.save_routine(routine, req.email)
+    return {
+        "status": "success",
+        "program_name": generated.get("name", "Programme IA"),
+        "generated_by": generated.get("generated_by", "groq_ai"),
+        "routine": routine,
+    }
 
 # --- Frontend Static Files & SPA Routing ---
 

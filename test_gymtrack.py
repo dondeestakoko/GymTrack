@@ -97,4 +97,18 @@ assert not any(e["id"] == ex_id for e in r_check["mardi"]["exercises"])
 database.delete_exercise("samedi", ex_id, email=test_email)
 print("[TEST 5 PASSE] Modification d'exercice (nom, series, reps, poids, changement de jour) validee !")
 
+# 7. Nouveau compte utilisateur -> Routine vide + Generation IA
+import uuid
+brand_new_email = f"nouveau_{uuid.uuid4().hex[:6]}@gmail.com"
+database.create_user(brand_new_email, "pass1234")
+empty_r = database.get_routine(brand_new_email)
+total_exs = sum(len(d.get("exercises", [])) for d in empty_r.values())
+assert total_exs == 0, f"Un nouvel utilisateur doit demarrer avec 0 exercices, trouve {total_exs}"
+
+gen_ppl = groq_service.generate_workout_routine(preset="ppl")
+assert "days" in gen_ppl and len(gen_ppl["days"]) == 7, "Le generateur IA doit produire 7 jours"
+gen_fb = groq_service.generate_workout_routine(preset="fullbody")
+assert "days" in gen_fb and len(gen_fb["days"]) == 7
+print("[TEST 6 PASSE] Nouvel utilisateur demarre vide (0 exercices) et le generateur IA (PPL / Full Body) fonctionne !")
+
 print("\n>>> TOUS LES TESTS SONT VALIDES A 100% ! <<<")

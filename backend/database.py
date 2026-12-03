@@ -109,6 +109,21 @@ def get_storage_mode() -> str:
     return _ACTIVE_STORAGE_MODE
 
 
+EMPTY_ROUTINE = {
+    "lundi": {"title": "Lundi", "is_rest": False, "notes": "", "exercises": []},
+    "mardi": {"title": "Mardi", "is_rest": False, "notes": "", "exercises": []},
+    "mercredi": {"title": "Mercredi", "is_rest": False, "notes": "", "exercises": []},
+    "jeudi": {"title": "Jeudi", "is_rest": False, "notes": "", "exercises": []},
+    "vendredi": {"title": "Vendredi", "is_rest": False, "notes": "", "exercises": []},
+    "samedi": {"title": "Samedi", "is_rest": False, "notes": "", "exercises": []},
+    "dimanche": {"title": "Dimanche", "is_rest": False, "notes": "", "exercises": []},
+}
+
+
+def make_empty_routine() -> Dict[str, Any]:
+    return json.loads(json.dumps(EMPTY_ROUTINE))
+
+
 DEFAULT_ROUTINE = {
     "lundi": {
         "title": "Lundi — Repos + Jeûne",
@@ -434,15 +449,10 @@ def get_routine(email: Optional[str] = None) -> Dict[str, Any]:
         row = db.fetchone_dict()
 
         if not row and email and email.strip():
-            db.execute("SELECT value FROM user_settings WHERE key = ?", ("user_routine",))
-            default_row = db.fetchone_dict()
-            init_val = default_row["value"] if default_row else json.dumps(DEFAULT_ROUTINE)
+            init_val = json.dumps(make_empty_routine())
             db.execute("INSERT INTO user_settings (key, value) VALUES (?, ?)", (key, init_val))
             db.commit()
-            try:
-                return json.loads(init_val)
-            except Exception:
-                return DEFAULT_ROUTINE
+            return json.loads(init_val)
 
         if row:
             try:
@@ -451,7 +461,7 @@ def get_routine(email: Optional[str] = None) -> Dict[str, Any]:
                 pass
     finally:
         db.close()
-    return DEFAULT_ROUTINE
+    return make_empty_routine() if (email and email.strip()) else DEFAULT_ROUTINE
 
 
 def save_routine(routine_data: Dict[str, Any], email: Optional[str] = None) -> Dict[str, Any]:

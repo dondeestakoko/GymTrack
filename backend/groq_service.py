@@ -227,3 +227,262 @@ def parse_workout_program(text: str, custom_api_key: Optional[str] = None) -> Di
         fallback = parse_with_local_fallback(text)
         fallback["groq_error"] = str(e)
         return fallback
+
+
+GENERATE_SYSTEM_PROMPT = """Tu es un coach sportif expert en musculation.
+Génère un programme hebdomadaire complet (du lundi au dimanche, exactement 7 jours) adapté à la demande de l'utilisateur, au format JSON strict :
+{
+  "name": "Nom du programme",
+  "days": [
+    {
+      "day_of_week": "lundi",
+      "name": "Lundi — Push (Pectoraux, Épaules, Triceps)",
+      "is_rest": false,
+      "tips": "Conseil court sur la séance",
+      "exercises": [
+        {"name": "Développé couché", "sets": 4, "reps": "6-8", "starting_weight": 60.0}
+      ]
+    }
+  ]
+}
+Règles :
+- Inclus les 7 jours ("lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche").
+- Les jours de repos ont "is_rest": true et "exercises": [].
+- Chaque séance de musculation contient 4 à 6 exercices pertinents en français, avec des poids de départ réalistes (0.0 pour poids du corps).
+- Réponds UNIQUEMENT avec le JSON valide, sans texte autour.
+"""
+
+
+def _preset_fallback_routine(preset: Optional[str], prompt: str) -> Dict[str, Any]:
+    key = (preset or "").strip().lower()
+    low_prompt = (prompt or "").lower()
+
+    if key == "fullbody" or "full body" in low_prompt or "débutant" in low_prompt or "3 jours" in low_prompt:
+        return {
+            "name": "Full Body — 3 Jours",
+            "generated_by": "template_fallback",
+            "days": [
+                {
+                    "day_of_week": "lundi",
+                    "name": "Lundi — Full Body A",
+                    "is_rest": False,
+                    "tips": "Focus technique et amplitude complète.",
+                    "exercises": [
+                        {"name": "Squat", "sets": 4, "reps": "8-10", "starting_weight": 60.0},
+                        {"name": "Développé couché", "sets": 4, "reps": "8-10", "starting_weight": 50.0},
+                        {"name": "Rowing barre", "sets": 3, "reps": "10-12", "starting_weight": 45.0},
+                        {"name": "Développé épaules haltères", "sets": 3, "reps": "10-12", "starting_weight": 14.0},
+                        {"name": "Planche abdominale", "sets": 3, "reps": "45s", "starting_weight": 0.0},
+                    ],
+                },
+                {"day_of_week": "mardi", "name": "Mardi — Repos", "is_rest": True, "tips": "Récupération & marche active.", "exercises": []},
+                {
+                    "day_of_week": "mercredi",
+                    "name": "Mercredi — Full Body B",
+                    "is_rest": False,
+                    "tips": "Contrôle de la phase excentrique.",
+                    "exercises": [
+                        {"name": "Soulevé de terre roumain", "sets": 4, "reps": "8-10", "starting_weight": 60.0},
+                        {"name": "Développé incliné haltères", "sets": 3, "reps": "8-12", "starting_weight": 18.0},
+                        {"name": "Tirage vertical", "sets": 4, "reps": "8-12", "starting_weight": 50.0},
+                        {"name": "Élévations latérales", "sets": 3, "reps": "12-15", "starting_weight": 8.0},
+                        {"name": "Curl biceps haltères", "sets": 3, "reps": "10-12", "starting_weight": 12.0},
+                    ],
+                },
+                {"day_of_week": "jeudi", "name": "Jeudi — Repos", "is_rest": True, "tips": "Hydratation et sommeil.", "exercises": []},
+                {
+                    "day_of_week": "vendredi",
+                    "name": "Vendredi — Full Body C",
+                    "is_rest": False,
+                    "tips": "Fin de semaine dynamique.",
+                    "exercises": [
+                        {"name": "Presse à cuisses", "sets": 4, "reps": "10-12", "starting_weight": 100.0},
+                        {"name": "Dips ou Pompes", "sets": 3, "reps": "10-15", "starting_weight": 0.0},
+                        {"name": "Tirage horizontal", "sets": 4, "reps": "10-12", "starting_weight": 45.0},
+                        {"name": "Extension triceps poulie", "sets": 3, "reps": "12-15", "starting_weight": 20.0},
+                        {"name": "Crunch poulie", "sets": 3, "reps": "12-15", "starting_weight": 25.0},
+                    ],
+                },
+                {"day_of_week": "samedi", "name": "Samedi — Repos", "is_rest": True, "tips": "Récupération active.", "exercises": []},
+                {"day_of_week": "dimanche", "name": "Dimanche — Repos", "is_rest": True, "tips": "Repos complet.", "exercises": []},
+            ],
+        }
+
+    if key == "upperlower" or "upper" in low_prompt or "4 jours" in low_prompt:
+        return {
+            "name": "Upper / Lower — 4 Jours",
+            "generated_by": "template_fallback",
+            "days": [
+                {
+                    "day_of_week": "lundi",
+                    "name": "Lundi — Upper A (Haut du corps)",
+                    "is_rest": False,
+                    "tips": "Focus force sur les mouvements polyarticulaires.",
+                    "exercises": [
+                        {"name": "Développé couché", "sets": 4, "reps": "6-8", "starting_weight": 65.0},
+                        {"name": "Rowing barre", "sets": 4, "reps": "8-10", "starting_weight": 55.0},
+                        {"name": "Développé militaire", "sets": 3, "reps": "8-10", "starting_weight": 35.0},
+                        {"name": "Tirage vertical", "sets": 3, "reps": "10-12", "starting_weight": 50.0},
+                        {"name": "Curl barre", "sets": 3, "reps": "10-12", "starting_weight": 25.0},
+                    ],
+                },
+                {
+                    "day_of_week": "mardi",
+                    "name": "Mardi — Lower A (Bas du corps)",
+                    "is_rest": False,
+                    "tips": "Amplitude maîtrisée sur le squat.",
+                    "exercises": [
+                        {"name": "Squat", "sets": 4, "reps": "6-8", "starting_weight": 75.0},
+                        {"name": "Soulevé de terre roumain", "sets": 3, "reps": "8-10", "starting_weight": 65.0},
+                        {"name": "Presse à cuisses", "sets": 3, "reps": "10-12", "starting_weight": 120.0},
+                        {"name": "Leg curl", "sets": 3, "reps": "10-12", "starting_weight": 35.0},
+                        {"name": "Mollets debout", "sets": 4, "reps": "12-15", "starting_weight": 45.0},
+                    ],
+                },
+                {"day_of_week": "mercredi", "name": "Mercredi — Repos", "is_rest": True, "tips": "Récupération musculaire.", "exercises": []},
+                {
+                    "day_of_week": "jeudi",
+                    "name": "Jeudi — Upper B (Hypertrophie)",
+                    "is_rest": False,
+                    "tips": "Contraction contrôlée et temps sous tension.",
+                    "exercises": [
+                        {"name": "Développé incliné haltères", "sets": 4, "reps": "8-10", "starting_weight": 22.0},
+                        {"name": "Tirage horizontal", "sets": 4, "reps": "8-12", "starting_weight": 50.0},
+                        {"name": "Élévations latérales", "sets": 4, "reps": "12-15", "starting_weight": 10.0},
+                        {"name": "Triceps poulie", "sets": 3, "reps": "10-12", "starting_weight": 25.0},
+                        {"name": "Curl marteau", "sets": 3, "reps": "10-12", "starting_weight": 14.0},
+                    ],
+                },
+                {
+                    "day_of_week": "vendredi",
+                    "name": "Vendredi — Lower B (Jambes & Abdos)",
+                    "is_rest": False,
+                    "tips": "Focus unilatéral et gainage.",
+                    "exercises": [
+                        {"name": "Hack squat", "sets": 4, "reps": "8-10", "starting_weight": 80.0},
+                        {"name": "Fentes bulgares", "sets": 3, "reps": "8-10", "starting_weight": 14.0},
+                        {"name": "Leg extension", "sets": 3, "reps": "12-15", "starting_weight": 40.0},
+                        {"name": "Hip thrust", "sets": 3, "reps": "10-12", "starting_weight": 70.0},
+                        {"name": "Crunch poulie", "sets": 3, "reps": "12-15", "starting_weight": 30.0},
+                    ],
+                },
+                {"day_of_week": "samedi", "name": "Samedi — Repos", "is_rest": True, "tips": "Mobilité & récupération.", "exercises": []},
+                {"day_of_week": "dimanche", "name": "Dimanche — Repos", "is_rest": True, "tips": "Repos complet.", "exercises": []},
+            ],
+        }
+
+    # Default preset: Push / Pull / Legs
+    return {
+        "name": "Push / Pull / Legs — Hypertrophie",
+        "generated_by": "template_fallback",
+        "days": [
+            {
+                "day_of_week": "lundi",
+                "name": "Lundi — Push (Pectoraux, Épaules, Triceps)",
+                "is_rest": False,
+                "tips": "Repos 90s sur les polyarticulaires, 60s sur l'isolation.",
+                "exercises": [
+                    {"name": "Développé couché", "sets": 4, "reps": "6-8", "starting_weight": 65.0},
+                    {"name": "Développé incliné haltères", "sets": 3, "reps": "8-10", "starting_weight": 22.0},
+                    {"name": "Développé épaules", "sets": 3, "reps": "8-10", "starting_weight": 20.0},
+                    {"name": "Élévations latérales", "sets": 4, "reps": "12-15", "starting_weight": 10.0},
+                    {"name": "Triceps poulie", "sets": 3, "reps": "10-12", "starting_weight": 25.0},
+                ],
+            },
+            {
+                "day_of_week": "mardi",
+                "name": "Mardi — Pull (Dos, Arrière épaules, Biceps)",
+                "is_rest": False,
+                "tips": "Tirez avec les coudes, contrôlez la descente.",
+                "exercises": [
+                    {"name": "Tractions / tirage vertical", "sets": 4, "reps": "8-10", "starting_weight": 55.0},
+                    {"name": "Rowing barre", "sets": 4, "reps": "8-10", "starting_weight": 55.0},
+                    {"name": "Tirage horizontal", "sets": 3, "reps": "10-12", "starting_weight": 50.0},
+                    {"name": "Face pull", "sets": 3, "reps": "12-15", "starting_weight": 20.0},
+                    {"name": "Curl barre", "sets": 3, "reps": "10-12", "starting_weight": 25.0},
+                ],
+            },
+            {
+                "day_of_week": "mercredi",
+                "name": "Mercredi — Legs (Jambes & Abdos)",
+                "is_rest": False,
+                "tips": "Échauffement progressif avant le squat.",
+                "exercises": [
+                    {"name": "Squat", "sets": 4, "reps": "6-8", "starting_weight": 75.0},
+                    {"name": "Presse à cuisses", "sets": 3, "reps": "10-12", "starting_weight": 120.0},
+                    {"name": "Soulevé de terre roumain", "sets": 3, "reps": "8-10", "starting_weight": 65.0},
+                    {"name": "Leg curl", "sets": 3, "reps": "10-12", "starting_weight": 35.0},
+                    {"name": "Mollets", "sets": 4, "reps": "12-15", "starting_weight": 45.0},
+                ],
+            },
+            {"day_of_week": "jeudi", "name": "Jeudi — Repos", "is_rest": True, "tips": "Récupération complète & étirements.", "exercises": []},
+            {
+                "day_of_week": "vendredi",
+                "name": "Vendredi — Push B (Volume)",
+                "is_rest": False,
+                "tips": "Focus ressenti musculaire et congestion.",
+                "exercises": [
+                    {"name": "Développé incliné machine", "sets": 4, "reps": "8-12", "starting_weight": 50.0},
+                    {"name": "Écartés poulie", "sets": 3, "reps": "12-15", "starting_weight": 12.0},
+                    {"name": "Élévations latérales", "sets": 4, "reps": "12-15", "starting_weight": 10.0},
+                    {"name": "Triceps corde", "sets": 3, "reps": "12-15", "starting_weight": 20.0},
+                ],
+            },
+            {
+                "day_of_week": "samedi",
+                "name": "Samedi — Pull B (Volume)",
+                "is_rest": False,
+                "tips": "Qualité d'exécution sur chaque répétition.",
+                "exercises": [
+                    {"name": "Tirage vertical prise neutre", "sets": 4, "reps": "10-12", "starting_weight": 50.0},
+                    {"name": "Tirage horizontal", "sets": 3, "reps": "10-12", "starting_weight": 50.0},
+                    {"name": "Curl incliné haltères", "sets": 3, "reps": "10-12", "starting_weight": 12.0},
+                    {"name": "Curl marteau", "sets": 3, "reps": "10-12", "starting_weight": 14.0},
+                ],
+            },
+            {"day_of_week": "dimanche", "name": "Dimanche — Repos", "is_rest": True, "tips": "Repos complet avant la nouvelle semaine.", "exercises": []},
+        ],
+    }
+
+
+def generate_workout_routine(prompt: str = "", preset: Optional[str] = None, custom_api_key: Optional[str] = None) -> Dict[str, Any]:
+    """Génère un programme hebdomadaire complet via Groq AI (ou modèle intégré en repli)."""
+    preset_descriptions = {
+        "ppl": "Programme Push / Pull / Legs (PPL) équilibré pour l'hypertrophie musculaire (5 jours d'entraînement, 2 jours de repos).",
+        "fullbody": "Programme Full Body 3 jours par semaine (Lundi, Mercredi, Vendredi), idéal pour progresser globalement.",
+        "upperlower": "Programme Upper / Lower 4 jours par semaine (Lundi, Mardi, Jeudi, Vendredi) combinant force et volume.",
+    }
+    user_goal = prompt.strip() if prompt and prompt.strip() else preset_descriptions.get((preset or "").lower(), preset_descriptions["ppl"])
+    api_key = (custom_api_key or config.GROQ_API_KEY or "").strip()
+
+    if not api_key:
+        return _preset_fallback_routine(preset, user_goal)
+
+    try:
+        client = Groq(api_key=api_key)
+        model = config.GROQ_MODEL or "llama-3.1-8b-instant"
+        chat_completion = client.chat.completions.create(
+            model=model,
+            messages=[
+                {"role": "system", "content": GENERATE_SYSTEM_PROMPT},
+                {"role": "user", "content": f"Crée un programme de musculation hebdomadaire pour cet objectif : {user_goal}"},
+            ],
+            temperature=0.4,
+            max_tokens=4000,
+            response_format={"type": "json_object"},
+        )
+        raw_content = chat_completion.choices[0].message.content
+        data = json.loads(raw_content)
+        if not data.get("days"):
+            return _preset_fallback_routine(preset, user_goal)
+        data["generated_by"] = "groq_ai"
+        data["model_used"] = model
+        for day in data["days"]:
+            if not day.get("day_of_week"):
+                day["day_of_week"] = normalize_day_of_week(day.get("name", ""))
+        return data
+    except Exception as e:
+        print(f"[GroqService] Erreur génération IA ({e}), utilisation du modèle intégré.")
+        fallback = _preset_fallback_routine(preset, user_goal)
+        fallback["groq_error"] = str(e)
+        return fallback
